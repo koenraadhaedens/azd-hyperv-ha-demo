@@ -55,6 +55,8 @@ and deploy:
 ```powershell
 git clone https://github.com/koenraadhaedens/azd-hyperv-ha-demo
 cd azd-hyperv-ha-demo
+# Required only if enabling the optional VXLAN proof:
+python -m pip install -r .\scripts\networking\requirements.txt
 azd up
 ```
 
