@@ -175,6 +175,8 @@ but its cleanup timed out, wait until that exact command finishes deleting
 before retrying. If a domain join is
 interrupted during the join operation, inspect the member's NetSetup log and
 `C:\ProgramData\NestedHvLab\domain-join.json` before retrying.
+If Azure repeatedly returns HTTP 401, check the selected subscription and
+refresh Azure CLI authentication with `az login` before retrying.
 
 The [checked Run Command helper](../scripts/deploy/invoke-vm-script.ps1)
 uses Azure VM Run Command to run a local PowerShell script on a Windows VM.
