@@ -50,6 +50,11 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = if (vnetMode == '
         vnetPrefix
       ]
     }
+    dhcpOptions: {
+      dnsServers: [
+        dcIp
+      ]
+    }
     subnets: [
       {
         name: 'management'

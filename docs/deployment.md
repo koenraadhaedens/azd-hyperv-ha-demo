@@ -191,10 +191,16 @@ readiness check, for example:
 Azure may install or update its Run Command extension. The helper does not
 orchestrate reboots or the lab deployment.
 
-The hook sets VNet DNS only after DC promotion and AD/DNS readiness. Do not use
-Azure DNS as an alternate AD resolver. The `configure-dns.ps1` helper sets
-DC01's client DNS, AD-integrated zones and Azure DNS forwarder; Windows domain
-members register their own A/PTR records after they join.
+New VNets use the configured DC01 IP as their DNS server from creation.
+Resolution through DC01 is unavailable until it is promoted and its DNS
+service is ready; validate VM agent and extension startup in your environment.
+The hook still checks DC and member DNS readiness before domain joins. It updates VNet
+DNS after DC readiness if an existing lab has different settings, and restarts
+members only if their DNS configuration needs refreshing. Domain joins and
+Hyper-V installation may require separate restarts. Do not use Azure DNS as
+an alternate AD resolver. The `configure-dns.ps1` helper sets DC01's client
+DNS, AD-integrated zones and Azure DNS forwarder; Windows domain members
+register their own A/PTR records after they join.
 
 ## Manual components (not a complete deployment)
 

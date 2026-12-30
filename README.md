@@ -33,7 +33,9 @@ must verify the required functionality in their own environment.
   require independent validation. See [networking](docs/networking.md).
 * The post-provision hook attempts to promote DC01 into `contoso.local`,
   configure DNS, join the three Windows members and install Hyper-V on the
-  hosts. A successful hook does not validate the optional overlay or cluster.
+  hosts. New VNets use DC01 for DNS from creation, so resolution through DC01
+  is unavailable until it is ready. A successful hook does not validate the
+  optional overlay or cluster.
 * Individual [domain](scripts/domain), [Hyper-V](scripts/hyperv),
   [storage](scripts/storage), [cluster](scripts/cluster),
   [validation](scripts/validation) and [demo](scripts/demos) scripts

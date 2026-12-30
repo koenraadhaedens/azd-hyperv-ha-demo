@@ -11,6 +11,7 @@ $previousEnvironment = $env:AZURE_ENV_NAME
 $env:AZURE_ENV_NAME = 'mock'
 $global:NestedHvDomainTest = @{
     dnsUpdated = $false
+    dnsUpdateCalls = 0
     dnsConfigured = $false
     forestReady = $false
     dcReadyChecks = 0
@@ -21,6 +22,7 @@ $global:NestedHvDomainTest = @{
     runs = @{}
     restarts = [System.Collections.Generic.List[string]]::new()
     members = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false; ROUTER01 = $false }
+    memberDnsChecked = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false; ROUTER01 = $false }
     joined = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false }
     hyperv = @{ HV01 = $false; HV02 = $false }
     pending = @{}
@@ -120,6 +122,7 @@ function az {
                 @{ dhcpOptions = @{ dnsServers = $servers } }
             } elseif ($args[2] -eq 'update') {
                 if (-not $global:NestedHvDomainTest.dnsConfigured) { throw 'VNet DNS was updated before DC DNS was configured.' }
+                $global:NestedHvDomainTest.dnsUpdateCalls++
                 $global:NestedHvDomainTest.dnsUpdated = $true
                 return
             } else { throw 'Unexpected VNet command.' }
@@ -207,12 +210,17 @@ function Invoke-WebRequest {
         'dc-dns' { $global:NestedHvDomainTest.dnsConfigured = $true; 'NESTED_HV_DC_DNS_CONFIGURED' }
         'router-config' { 'NESTED_HV_ROUTER_DNS_CONFIGURED' }
         'member-dns' {
+            $global:NestedHvDomainTest.memberDnsChecked[$entry.vm] = $true
             if ($global:NestedHvDomainTest.members[$entry.vm]) { 'NESTED_HV_MEMBER_DNS_READY' }
             else { 'NESTED_HV_MEMBER_DNS_REBOOT' }
         }
         'join' {
             if ($global:NestedHvDomainTest.failJoin) { $failed = $true; break }
-            if (-not $global:NestedHvDomainTest.dnsUpdated) { throw 'Domain join started before VNet DNS.' }
+            if (-not $global:NestedHvDomainTest.dnsUpdated -or -not $global:NestedHvDomainTest.dnsConfigured -or
+                $global:NestedHvDomainTest.dcReadyChecks -lt 2 -or
+                @($global:NestedHvDomainTest.memberDnsChecked.Values | Where-Object { -not $_ }).Count) {
+                throw 'Domain join started before DC and member DNS readiness checks.'
+            }
             if ($global:NestedHvDomainTest.joined[$entry.vm]) { 'NESTED_HV_DOMAIN_READY' }
             else {
                 $global:NestedHvDomainTest.pending[$entry.vm] = 'join'
@@ -244,8 +252,36 @@ function Invoke-TestOrchestrator {
 }
 
 try {
+    $global:NestedHvDomainTest.dnsUpdated = $true
+    foreach ($vm in @('HV01', 'HV02', 'STORAGE01', 'ROUTER01')) {
+        $global:NestedHvDomainTest.members[$vm] = $true
+    }
+    Invoke-TestOrchestrator
+    if ($global:NestedHvDomainTest.dnsUpdateCalls -ne 0 -or
+        -not $global:NestedHvDomainTest.dnsConfigured -or
+        $global:NestedHvDomainTest.dcReadyChecks -lt 2 -or
+        $global:NestedHvDomainTest.restarts.Count -ne 6 -or
+        @($global:NestedHvDomainTest.joined.Values | Where-Object { -not $_ }).Count -or
+        @($global:NestedHvDomainTest.hyperv.Values | Where-Object { -not $_ }).Count) {
+        throw 'Preconfigured VNet DNS must retain readiness checks without DNS updates or DNS refresh restarts.'
+    }
+    $global:NestedHvDomainTest.dnsUpdated = $false
+    $global:NestedHvDomainTest.dnsConfigured = $false
+    $global:NestedHvDomainTest.forestReady = $false
+    $global:NestedHvDomainTest.dcReadyChecks = 0
+    $global:NestedHvDomainTest.restarts.Clear()
+    foreach ($vm in @('HV01', 'HV02', 'STORAGE01', 'ROUTER01')) {
+        $global:NestedHvDomainTest.members[$vm] = $false
+        $global:NestedHvDomainTest.memberDnsChecked[$vm] = $false
+    }
+    foreach ($vm in @('HV01', 'HV02', 'STORAGE01')) {
+        $global:NestedHvDomainTest.joined[$vm] = $false
+    }
+    $global:NestedHvDomainTest.hyperv.HV01 = $false
+    $global:NestedHvDomainTest.hyperv.HV02 = $false
     Invoke-TestOrchestrator
     if (-not $global:NestedHvDomainTest.dnsUpdated -or -not $global:NestedHvDomainTest.transientUsed -or
+        $global:NestedHvDomainTest.dnsUpdateCalls -ne 1 -or
         $global:NestedHvDomainTest.dcReadyChecks -lt 2 -or
         $global:NestedHvDomainTest.restarts.Count -ne 10 -or
         @($global:NestedHvDomainTest.joined.Values | Where-Object { -not $_ }).Count -or

@@ -34,6 +34,11 @@ if ($vnets[0].condition -ne "[equals(parameters('vnetMode'), 'create')]" -or
     "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]" -notin @($nics[0].dependsOn)) {
     throw 'Existing VNets must be preserved, and a new VNet must precede the router NIC.'
 }
+$vnetDnsServers = @($vnets[0].properties.dhcpOptions.dnsServers)
+if ($vnetDnsServers.Count -ne 1 -or $vnetDnsServers[0] -ne "[parameters('dcIp')]" -or
+    $deployments[0].properties.parameters.dcIp.value -ne "[parameters('dcIp')]") {
+    throw 'New VNets must use the configured DC01 IP as their only DNS server.'
+}
 $networkWrites = @($resources | Where-Object type -in @(
     'Microsoft.Network/virtualNetworks', 'Microsoft.Network/networkInterfaces',
     'Microsoft.Network/networkSecurityGroups', 'Microsoft.Network/routeTables'
