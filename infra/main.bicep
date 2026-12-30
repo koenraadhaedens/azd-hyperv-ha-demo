@@ -5,11 +5,8 @@ targetScope = 'subscription'
 param environmentName string
 param location string
 
-@allowed([
-  'create'
-  'existing'
-])
-param vnetMode string
+@description('Internal mode set by the preprovision safety check; unresolved cannot deploy the network.')
+param vnetMode string = 'unresolved'
 
 param vnetPrefix string = '10.10.0.0/16'
 param managementPrefix string = '10.10.0.0/24'
@@ -25,13 +22,9 @@ param storageIp string = '10.10.1.10'
 param hypervSize string = 'Standard_D8s_v7'
 param infrastructureVmSize string = 'Standard_D2s_v7'
 param routerVmSize string = 'Standard_D2s_v7'
-@description('Windows administrator username for this team lab.')
-param windowsAdminUser string
 @description('Unique lab password shared by the Windows and Linux administrators.')
 @secure()
 param adminPassword string
-@description('Linux administrator username for this team lab.')
-param linuxAdminUser string
 param osDiskSku string = 'StandardSSD_LRS'
 @minValue(129)
 param storageDataDiskGiB int = 160
@@ -44,6 +37,7 @@ var tags = {
   'azd-env-name': environmentName
   purpose: 'experimental-nested-hyperv'
 }
+var adminUser = 'adminuser'
 
 resource resourceGroup 'Microsoft.Resources/resourceGroups@2024-03-01' = if (vnetMode == 'create') {
   name: 'rg-${environmentName}'
@@ -132,7 +126,7 @@ module windows './modules/windows-vm.bicep' = [for machine in windowsMachines: i
     privateIp: machine.ip
     size: machine.size
     imageSku: machine.image
-    adminUser: windowsAdminUser
+    adminUser: adminUser
     adminPassword: adminPassword
     allowedPeerIps: peerIps
     vxlanPeerIps: machine.name == 'HV01' ? [hostTwoIp, routerIp] : (machine.name == 'HV02' ? [hostOneIp, routerIp] : [])
@@ -164,7 +158,7 @@ module router './modules/linux-vm.bicep' = if (vnetMode == 'create') {
     name: 'ROUTER01'
     nicId: network.outputs.routerNicId
     size: routerVmSize
-    adminUser: linuxAdminUser
+    adminUser: adminUser
     adminPassword: adminPassword
     osDiskSku: osDiskSku
   }

@@ -10,6 +10,10 @@ rule creations and no other resource changes; the revised template has not
 been deployed. `azd provision --preview` skips preprovision and its short
 output does not necessarily show all nested changes. Review an expanded
 what-if before deployment and do not bypass the preprovision checks.
+The internal mode defaults to `unresolved`, which the network module rejects,
+so a missed safety hook cannot silently select resource creation. For a
+standalone preview, first run `.\scripts\deploy\check-existing-vnet.ps1` in
+the selected environment; it verifies ownership and saves the mode locally.
 
 The preprovision hook verifies lab ownership, required VMs, host NIC
 associations and VXLAN rule priority conflicts. It supports the documented
@@ -46,8 +50,10 @@ Verify guest-agent and extension reachability before relying on automation.
 
 Each team needs a unique azd environment name in the subscription, for
 example `hackathon-team1`. In a fresh checkout, `azd up` prompts for it, the
-subscription, region, administrator usernames and a shared administrator
-password. The password prompt is masked. azd uses `rg-<environment>` and
+subscription, region and a shared administrator password. The Windows and
+Linux administrator username is always `adminuser` for new deployments; no
+username or VNet-mode prompt is needed. The password prompt is masked.
+azd uses `rg-<environment>` and
 tags its resources with that environment name; VMs and VNet names are the
 same in each separate resource group. Overlapping ranges are safe only while
 the team VNets remain isolated and unpeered. A name already used by another
@@ -105,8 +111,10 @@ infrastructure subnets are currently supported for the automated reverse zones.
 The hook uses Azure managed Run Command protected parameters for the DSRM
 password, rather than passing it on the local command line. Protected
 parameters are passed to the guest process: guest administrators can inspect
-the machine. The hook uses the domain account corresponding to
-`WINDOWS_ADMIN_USER` and the same protected password for domain joins. It
+the machine. The hook uses the `adminuser` domain account and the same
+protected password for domain joins in new labs. For an existing lab, it
+retains a previously configured Windows administrator name when available;
+existing VM accounts are not renamed. It
 restarts DC01 as needed, refreshes other VMs' DNS when necessary, and restarts
 the Windows members after joining and the hosts after feature installation.
 It checks each member's domain secure channel and each host's features and

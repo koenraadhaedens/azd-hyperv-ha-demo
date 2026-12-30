@@ -27,6 +27,10 @@ $global:NestedHvDomainTest = @{
     imageMode = ''
     configMode = $true
     configMissing = $false
+    mode = 'create'
+    legacyConfigUser = ''
+    legacyConfigFailure = $false
+    expectedJoinUser = 'CONTOSO\adminuser'
 }
 
 function azd {
@@ -49,7 +53,17 @@ function azd {
         if ($global:NestedHvDomainTest.configMissing) { $global:LASTEXITCODE = 1; return }
         switch ($args[3]) {
             'infra.parameters.adminPassword' { return '"fake-protected-value"' }
-            'infra.parameters.windowsAdminUser' { return '"adminuser"' }
+            'infra.parameters.windowsAdminUser' {
+                if ($global:NestedHvDomainTest.legacyConfigFailure) {
+                    $global:LASTEXITCODE = 1
+                    return '{"error":"config read failed"}'
+                }
+                if ($global:NestedHvDomainTest.legacyConfigUser) {
+                    return ConvertTo-Json -InputObject $global:NestedHvDomainTest.legacyConfigUser -Compress
+                }
+                $global:LASTEXITCODE = 1
+                return "{`"error`":`"no value at path 'infra.parameters.windowsAdminUser': config key not found`"}"
+            }
             default { throw 'Unexpected azd parameter.' }
         }
     }
@@ -58,6 +72,7 @@ function azd {
             'ADMIN_PASSWORD' { return 'fake-protected-value' }
             'AZURE_SUBSCRIPTION_ID' { return 'test-subscription' }
             'AZURE_LOCATION' { return 'eastus2' }
+            'NESTED_VNET_MODE' { return $global:NestedHvDomainTest.mode }
             'WINDOWS_ADMIN_USER' { return 'adminuser' }
             default { throw 'Unexpected azd setting.' }
         }
@@ -154,7 +169,7 @@ function Invoke-WebRequest {
                 $_.name -eq 'JoinPassword' -and $_.value -eq 'fake-protected-value'
             }).Count -ne 1 -or @($request.properties.parameters | Where-Object name -eq 'JoinPassword').Count -or
                 @($request.properties.parameters | Where-Object {
-                    $_.name -eq 'JoinUser' -and $_.value -eq 'CONTOSO\adminuser'
+                    $_.name -eq 'JoinUser' -and $_.value -eq $global:NestedHvDomainTest.expectedJoinUser
                 }).Count -ne 1) {
                 throw 'Domain join must use the configured account and a protected password.'
             }
@@ -240,11 +255,28 @@ try {
     $global:NestedHvDomainTest.restarts.Clear()
     $global:NestedHvDomainTest.members.HV02 = $false
     $global:NestedHvDomainTest.configMode = $false
+    $global:NestedHvDomainTest.mode = 'existing'
     Invoke-TestOrchestrator
     if ($global:NestedHvDomainTest.restarts.Count -ne 1 -or
         $global:NestedHvDomainTest.restarts[0] -ne 'HV02') {
         throw 'A rerun did not resume the VM that still needed a DNS refresh.'
     }
+    $global:NestedHvDomainTest.configMode = $true
+    Invoke-TestOrchestrator
+    $global:NestedHvDomainTest.legacyConfigUser = 'legacyadmin'
+    $global:NestedHvDomainTest.expectedJoinUser = 'CONTOSO\legacyadmin'
+    Invoke-TestOrchestrator
+    $global:NestedHvDomainTest.expectedJoinUser = 'CONTOSO\adminuser'
+    $global:NestedHvDomainTest.legacyConfigUser = ''
+    $global:NestedHvDomainTest.legacyConfigFailure = $true
+    try {
+        & $orchestrator -AgentTimeoutSeconds 60 -DomainTimeoutSeconds 60 | Out-Null
+        throw 'A failed legacy username lookup was accepted.'
+    } catch {
+        if ($_.Exception.Message -notlike '*Unable to inspect the existing lab administrator username*') { throw }
+    }
+    $global:NestedHvDomainTest.legacyConfigFailure = $false
+    $global:NestedHvDomainTest.configMode = $false
     foreach ($case in @(
         @{ Mode = 'partial'; Error = '*Set both NESTED_LINUX_IMAGE_URI*' },
         @{ Mode = 'no-opt-in'; Error = '*VXLAN_ALLOW_WILDCARD_EXTERNAL*' }

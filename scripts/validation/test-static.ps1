@@ -10,9 +10,17 @@ if ($LASTEXITCODE -ne 0) {
     throw "Bicep compilation failed with exit code $LASTEXITCODE."
 }
 $template = $compiled | ConvertFrom-Json
+if ($template.parameters.vnetMode.defaultValue -ne 'unresolved') {
+    throw 'The internal VNet mode must default to the fail-closed unresolved value.'
+}
 $deployments = @($template.resources | Where-Object { $_.type -eq 'Microsoft.Resources/deployments' -and $_.name -eq 'network' })
 if ($deployments.Count -ne 1) {
     throw 'Expected one nested network deployment.'
+}
+$allowedNetworkModes = @($deployments[0].properties.template.parameters.vnetMode.allowedValues)
+if ($allowedNetworkModes.Count -ne 2 -or 'create' -notin $allowedNetworkModes -or
+    'existing' -notin $allowedNetworkModes -or 'unresolved' -in $allowedNetworkModes) {
+    throw 'The network module must reject an unresolved VNet mode.'
 }
 $resources = @($deployments[0].properties.template.resources)
 $nics = @($resources | Where-Object type -eq 'Microsoft.Network/networkInterfaces')
@@ -56,6 +64,11 @@ foreach ($name in @('DC01', 'HV01', 'HV02', 'STORAGE01')) {
 if ($template.parameters.adminPassword.type -ne 'secureString') {
     throw 'The shared administrator password must be a secure parameter.'
 }
+if ($template.variables.adminUser -cne 'adminuser' -or
+    $template.parameters.PSObject.Properties.Name -contains 'windowsAdminUser' -or
+    $template.parameters.PSObject.Properties.Name -contains 'linuxAdminUser') {
+    throw 'New Windows and Linux VMs must use the fixed administrator username.'
+}
 $windowsModule = @($template.resources | Where-Object { $_.copy.name -eq 'windows' })
 if ($windowsModule.Count -ne 1) { throw 'Expected a Windows VM module loop.' }
 if ($windowsModule[0].condition -ne "[equals(parameters('vnetMode'), 'create')]") {
@@ -63,6 +76,9 @@ if ($windowsModule[0].condition -ne "[equals(parameters('vnetMode'), 'create')]"
 }
 if ($windowsModule[0].properties.parameters.adminPassword.value -ne "[parameters('adminPassword')]") {
     throw 'Windows VMs must receive the shared secure administrator password.'
+}
+if ($windowsModule[0].properties.parameters.adminUser.value -ne "[variables('adminUser')]") {
+    throw 'Windows VMs must use the fixed administrator username.'
 }
 $windowsResources = @($windowsModule[0].properties.template.resources)
 if ($windowsModule[0].properties.parameters.bastionSubnetPrefix.value -ne "[parameters('bastionSubnetPrefix')]") {
@@ -162,6 +178,9 @@ if ($routerTemplate.parameters.adminPassword.type -ne 'secureString' -or
     $routerModule[0].properties.parameters.adminPassword.value -ne "[parameters('adminPassword')]") {
     throw 'The router must receive the same secure administrator password as the Windows VMs.'
 }
+if ($routerModule[0].properties.parameters.adminUser.value -ne "[variables('adminUser')]") {
+    throw 'The router VM must use the fixed administrator username.'
+}
 $routerResources = @($routerModule[0].properties.template.resources)
 $routerVm = @($routerResources | Where-Object type -eq 'Microsoft.Compute/virtualMachines')
 if ($routerVm.Count -ne 1 -or
@@ -176,6 +195,10 @@ if ($routerVm[0].properties.osProfile.linuxConfiguration.ssh -or
 $parameterFile = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\infra\main.parameters.json') -Raw | ConvertFrom-Json
 if ($parameterFile.parameters.adminPassword.value -ne '${ADMIN_PASSWORD}') {
     throw 'The shared password must come from the ADMIN_PASSWORD azd setting.'
+}
+if ($parameterFile.parameters.PSObject.Properties.Name -contains 'windowsAdminUser' -or
+    $parameterFile.parameters.PSObject.Properties.Name -contains 'linuxAdminUser') {
+    throw 'Administrator usernames must not be prompted or supplied as azd parameters.'
 }
 if ($parameterFile.parameters.PSObject.Properties.Name -contains 'linuxSshPublicKey') {
     throw 'The azd parameters file must not require an SSH public key.'

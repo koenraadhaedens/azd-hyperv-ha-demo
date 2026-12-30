@@ -41,6 +41,23 @@ function Get-AzdParameter {
     }
     return $value
 }
+function Get-LabJoinUser {
+    if ((Get-AzdSetting -Name 'NESTED_VNET_MODE') -ne 'existing') { return 'adminuser' }
+    if ('WINDOWS_ADMIN_USER' -in $settingNames) { return Get-AzdSetting -Name 'WINDOWS_ADMIN_USER' }
+    $json = & azd env config get 'infra.parameters.windowsAdminUser' --environment $environment 2>&1
+    $exitCode = $LASTEXITCODE
+    $value = "$json" | ConvertFrom-Json
+    if ($exitCode -ne 0) {
+        if ($value.error -eq "no value at path 'infra.parameters.windowsAdminUser': config key not found") {
+            return 'adminuser'
+        }
+        throw 'Unable to inspect the existing lab administrator username.'
+    }
+    if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) {
+        throw 'The existing lab administrator username must be a nonempty string.'
+    }
+    return $value
+}
 $imageSettings = @('NESTED_LINUX_IMAGE_URI', 'NESTED_LINUX_IMAGE_SHA512')
 $presentImageSettings = @($imageSettings | Where-Object { $_ -in $settingNames })
 if ($presentImageSettings.Count -eq 1) {
@@ -219,7 +236,7 @@ $credential = [pscredential]::new($JoinUser, $securePassword)
 '@ + "`n" + $joinSource + "`n" + @'
 } -DomainName $DomainName -DcIp $DcIp -Credential $credential
 '@
-$joinUser = '{0}\{1}' -f $NetbiosName, (Get-AzdParameter -Name 'WINDOWS_ADMIN_USER' -ParameterName 'windowsAdminUser')
+$joinUser = '{0}\{1}' -f $NetbiosName, (Get-LabJoinUser)
 $joinPassword = Get-AzdParameter -Name 'ADMIN_PASSWORD' -ParameterName 'adminPassword'
 try {
     foreach ($vm in @('HV01', 'HV02', 'STORAGE01')) {

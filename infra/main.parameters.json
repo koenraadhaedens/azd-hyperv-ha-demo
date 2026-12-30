@@ -11,14 +11,8 @@
     "vnetMode": {
       "value": "${NESTED_VNET_MODE}"
     },
-    "windowsAdminUser": {
-      "value": "${WINDOWS_ADMIN_USER}"
-    },
     "adminPassword": {
       "value": "${ADMIN_PASSWORD}"
-    },
-    "linuxAdminUser": {
-      "value": "${LINUX_ADMIN_USER}"
     }
   }
 }

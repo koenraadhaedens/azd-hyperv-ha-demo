@@ -66,9 +66,9 @@ azd up
 
 When prompted for the environment name, enter a **unique team identifier**
 such as `hackathon-team1`; the resource group is `rg-hackathon-team1`.
-Choose the subscription and location and enter the Windows and Linux
-administrator usernames and a unique password when prompted. Record the
-password securely. Multiple teams can reuse the IP ranges in separate,
+Choose the subscription and location and enter a unique password when
+prompted. Both Windows and Linux administrator usernames are `adminuser`.
+Record the password securely. Multiple teams can reuse the IP ranges in separate,
 unpeered VNets. Agree on unique names across the entire subscription: the
 same name refers to the same lab, not a second copy.
 
