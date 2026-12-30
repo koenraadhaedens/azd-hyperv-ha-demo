@@ -1,0 +1,6 @@
+.azure/
+*.vhd
+*.vhdx
+*.iso
+*.log
+*.clixml

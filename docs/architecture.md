@@ -1,0 +1,74 @@
+# Architecture decisions and gates
+
+## Status
+
+The template models all five requested VMs, but the complete deployment is
+not wired together. The post-provision hook configures AD DS, DNS, domain
+membership and Hyper-V features but does not configure the cluster. Domain
+membership and host feature checks passed on an existing Azure deployment;
+the cluster has not been functionally validated.
+The [reference project](https://github.com/koenraadhaedens/azd-nestedhv-dc-rtr)
+uses subscription-scoped Bicep, per-environment resource groups and
+platform-specific azd hooks; those conventions inform this template.
+
+```text
+Azure workload -- UDR 172.20.10.0/24 --> ROUTER01 (Linux VXLAN gateway)
+                                                 | UDP 4789
+                         HV01 underlay mapping ---+--- HV02 underlay mapping
+                              |                          |
+                      local Linux endpoint       local Linux endpoint
+                              |                          |
+                         VM-Overlay                 VM-Overlay
+```
+
+Default VNet: `10.10.0.0/16`, management `10.10.0.0/24`, infrastructure
+`10.10.1.0/24`, workloads `10.10.2.0/24`, DC `10.10.0.10`, hosts
+`10.10.0.11`/`.12`, storage `10.10.1.10`, router `10.10.1.20`. Overlay:
+`172.20.10.0/24`, gateway `172.20.10.1`, VNI 100, UDP 4789.
+
+The proposed endpoint transport uses a separate internal Hyper-V switch and
+host WinNAT with a static UDP mapping. It translates **only the encapsulated
+VXLAN endpoint traffic**, never overlay guest addresses. Overlay frames
+remain inside an internal switch; MAC spoofing is enabled only on the Linux
+endpoint's internal-switch adapter, not on an Azure NIC. The approach is
+experimental and untested: inbound mapping, source translation, FDB learning,
+MTU, IP retention and Azure routing must all pass live tests. See
+[networking](networking.md). A Linux gateway and a local endpoint per host are
+single points of failure, not HA networking.
+
+The workload subnet alone has the overlay UDR. The template includes Basic
+Azure Bastion in `AzureBastionSubnet` (`10.10.3.0/26`), with a Standard static
+public IP for browser-based access. VM NICs have no public IPs. Windows NIC
+NSGs allow Bastion RDP on TCP 3389, and the router NSG allows Bastion SSH on
+TCP 22. This path has not yet been deployed or tested end to end.
+
+The router NIC has Azure IP
+forwarding and an NSG restricted to known underlay peers, workload/overlay
+forwarding, private SSH, DNS to DC01 and HTTPS to Azure Storage. Other subnets
+have no overlay route. Windows NICs
+use private addresses and restrict inbound sources to configured lab peers
+and management prefix; RPC dynamic port ranges remain broad for Windows
+clustering. Egress, DNS, VM Agent reachability, NSGs and host firewalls need
+live verification. No VPN or private administrator workstation is provisioned.
+
+`HVCLUSTER01` is proposed as a distributed management name using node
+addresses, not a floating address assumed to move between Azure NICs. The
+[New-Cluster documentation](https://learn.microsoft.com/en-us/powershell/module/failoverclusters/new-cluster?view=windowsserver2025-ps)
+describes the Distributed management point. DNS, client behavior and the
+cluster's AD computer object must be verified in the target environment.
+
+## Gates before runtime use
+
+1. Establish and capture bidirectional VXLAN traffic through WinNAT, verify
+   ARP/MAC learning, Azure workload access in both directions, MTU and
+   unchanged guest IP after a host move.
+2. Verify AD/DNS, both Server Core hosts, target identity, shared disk
+   visibility and SCSI persistent reservations. Never initialize the LUN
+   independently on both nodes.
+3. Review the complete `Test-Cluster` report. The supplied cluster creation
+   helper requires explicit operator attestations, not an automated proof.
+4. Configure witness and CSV, prepare legally sourced guest VHDXs, then verify
+   guest networking and planned/unplanned behavior.
+
+AD/DNS, storage target and gateway are each a single point of failure.
+No gate has been demonstrated here.

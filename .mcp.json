@@ -1,0 +1,12 @@
+{
+	"mcpServers": {
+		"s360-breeze": {
+			"type": "stdio",
+			"command": "agency",
+			"args": [
+				"mcp",
+				"s360-breeze"
+			]
+		}
+	}
+}
