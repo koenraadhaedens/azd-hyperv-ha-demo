@@ -14,10 +14,16 @@ $subscription = & azd env get-value AZURE_SUBSCRIPTION_ID --environment $environ
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($subscription)) {
     throw 'The azd subscription is missing.'
 }
-$location = & azd env get-value AZURE_LOCATION --environment $environment
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($location)) {
-    throw 'The azd location is missing.'
+$settingNames = @(& azd env get-values --environment $environment | ForEach-Object {
+    if ($_ -match '^([A-Z_][A-Z0-9_]*)=') { $Matches[1] }
+})
+if ($LASTEXITCODE -ne 0) { throw 'Unable to read azd environment settings.' }
+$location = $null
+if ('AZURE_LOCATION' -in $settingNames) {
+    $location = & azd env get-value AZURE_LOCATION --environment $environment
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to read the azd location.' }
 }
+$locationWasMissing = [string]::IsNullOrWhiteSpace($location)
 $group = "rg-$environment"
 $exists = & az group exists --name $group --subscription $subscription --output tsv
 if ($LASTEXITCODE -ne 0 -or $exists -notin @('true', 'false')) {
@@ -28,9 +34,13 @@ if ($exists -eq 'true') {
     $groupJson = & az group show --name $group --subscription $subscription --output json
     if ($LASTEXITCODE -ne 0) { throw 'Unable to inspect the existing resource group; refusing to provision.' }
     $groupInfo = $groupJson | ConvertFrom-Json
-    if ($groupInfo.location -ne $location -or $groupInfo.tags.'azd-env-name' -ne $environment -or
+    if ($groupInfo.tags.'azd-env-name' -ne $environment -or
         $groupInfo.tags.purpose -ne 'experimental-nested-hyperv') {
         throw 'The existing resource group does not belong to this lab; refusing to provision.'
+    }
+    if ($locationWasMissing) { $location = $groupInfo.location }
+    if ([string]::IsNullOrWhiteSpace($location) -or $groupInfo.location -ne $location) {
+        throw 'The existing resource group location does not match the selected location.'
     }
     $json = & az network vnet list --resource-group $group --subscription $subscription --output json
     if ($LASTEXITCODE -ne 0) { throw 'Unable to inspect existing VNets; refusing to provision.' }
@@ -93,6 +103,10 @@ if ($exists -eq 'true') {
         }
         $mode = 'existing'
     }
+}
+if ($exists -eq 'true' -and $locationWasMissing) {
+    & azd env set AZURE_LOCATION $location --environment $environment
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to save the existing lab location.' }
 }
 & azd env set NESTED_VNET_MODE $mode --environment $environment
 if ($LASTEXITCODE -ne 0) { throw 'Unable to save the safe VNet deployment mode.' }

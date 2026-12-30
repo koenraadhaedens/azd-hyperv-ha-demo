@@ -1,4 +1,6 @@
 .azure/
+.env
+.env.*
 *.vhd
 *.vhdx
 *.iso

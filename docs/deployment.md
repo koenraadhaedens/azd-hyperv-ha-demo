@@ -20,14 +20,15 @@ deployment also does not apply changes to preserved infrastructure; inspect
 and reconcile such changes separately.
 
 `azd up` and `azd provision` can create billable resources. The post-provision
-hook now attempts forest creation, DNS configuration, domain joins for HV01,
-HV02 and STORAGE01, and Hyper-V and Failover Clustering feature installation
-on the hosts. On an existing Azure deployment, all three members joined with
-healthy secure channels and both hosts passed feature and VMMS checks. Fresh
-forest promotion and nested guest startup have not been independently
-verified. The hook deliberately exits with an error after this partial stage
-because storage and cluster setup are not automated. An opt-in overlay
-orchestration is present, but has only been tested with mocks, not deployed.
+hook attempts forest creation, DNS configuration, domain joins for HV01,
+HV02 and STORAGE01, and Hyper-V installation on the hosts. Storage setup,
+Failover Clustering feature installation and cluster creation are exercises.
+On an existing Azure deployment, all three members joined with healthy secure
+channels and both hosts passed feature and VMMS checks. Fresh forest promotion
+and a fresh team deployment have not been independently verified. An opt-in
+overlay orchestration is present, but has only been tested with mocks, not
+deployed. Success means the selected stages completed, not that the optional
+overlay, storage or cluster works.
 `azd deploy` does not run `postprovision` and is not a substitute. The defaults
 use Dsv7 because the originally requested Dsv5 and B2s sizes were unavailable
 to the selected subscription in East US 2. VM availability and capacity can
@@ -40,6 +41,35 @@ certificates, firewall rules for all OS services, outbound internet or a NAT
 gateway. ROUTER01's NSG allows DNS to DC01 and HTTPS to the Azure Storage
 service tag; package repositories may require additional outbound access.
 Verify guest-agent and extension reachability before relying on automation.
+
+## Team deployments
+
+Each team needs a unique azd environment name in the subscription, for
+example `hackathon-team1`. In a fresh checkout, `azd up` prompts for it, the
+subscription, region, administrator usernames and a shared administrator
+password. The password prompt is masked. azd uses `rg-<environment>` and
+tags its resources with that environment name; VMs and VNet names are the
+same in each separate resource group. Overlapping ranges are safe only while
+the team VNets remain isolated and unpeered. A name already used by another
+team selects that team's lab: coordinate unique names, not just unique local
+checkouts.
+
+On a shared checkout, use `azd env new hackathon-team2` before `azd up` to
+select the second environment. A plain `azd up` reuses the selected environment
+and will not ask for a different team. Check `azd env list`, subscription and
+resource group before provisioning or deleting anything. Never run multiple
+deployments against the same team environment concurrently.
+
+No pre-populated `.env` is needed or tracked. Normal azd operation **does**
+create and read ignored `.azure/<environment>/.env` and `config.json` files.
+The `routerNicId` output is generated from the deployed NIC and saved by azd;
+do not enter it before deployment. Prompted Bicep parameters are saved in azd
+configuration for retries; secure parameter values are stored separately in
+the user's azd configuration directory. Protect that directory and the local
+environment state. Values explicitly set with `azd env set`, including
+`ADMIN_PASSWORD`, are stored in plaintext in the local `.env`. Never commit
+or share either location, put passwords in command arguments, or rely on
+base64 encoding as encryption.
 
 ## Azure Bastion access
 
@@ -73,8 +103,7 @@ Linux clients may need equivalent configuration. Only /24 management and
 infrastructure subnets are currently supported for the automated reverse zones.
 
 The hook uses Azure managed Run Command protected parameters for the DSRM
-password, rather than passing it on the local command line. The password is
-still stored in plaintext in the local azd environment file, and protected
+password, rather than passing it on the local command line. Protected
 parameters are passed to the guest process: guest administrators can inspect
 the machine. The hook uses the domain account corresponding to
 `WINDOWS_ADMIN_USER` and the same protected password for domain joins. It
@@ -129,8 +158,7 @@ fails early on incomplete or invalid settings. `azd up` can create or modify
 billable resources: inspect a deployment preview first, including existing
 VNet DNS and NSGs. A successful overlay proof reports guest-to-gateway and
 cross-host ping and TCP, but does **not** prove independently initiated Azure
-workload traffic or migration. The hook still deliberately reports the
-remaining cluster stages as incomplete.
+workload traffic or migration. The cluster stages remain manual.
 
 Successful proof VMs and verified images can be reused. On interrupted
 creation, conflicting VM settings, files or image records cause a stop for
@@ -147,8 +175,7 @@ views before retrying; Azure limits them to 25 per VM. If a command succeeded
 but its cleanup timed out, wait until that exact command finishes deleting
 before retrying. If a domain join is
 interrupted during the join operation, inspect the member's NetSetup log and
-`C:\ProgramData\NestedHvLab\domain-join.json` before retrying. A successful
-domain and Hyper-V stage still returns the intentional incomplete-lab error.
+`C:\ProgramData\NestedHvLab\domain-join.json` before retrying.
 
 The [checked Run Command helper](../scripts/deploy/invoke-vm-script.ps1)
 uses Azure VM Run Command to run a local PowerShell script on a Windows VM.
@@ -176,11 +203,21 @@ Use local elevated sessions or properly secured remote PowerShell sessions on
 the indicated servers. Prompts below keep passwords out of command history:
 
 ```powershell
-# Both Server Core hosts, after the automated join and feature installation.
+# Both Server Core hosts, after the automated domain join and Hyper-V install.
 .\scripts\hyperv\configure-switches.ps1
 .\scripts\hyperv\configure-migration.ps1
 .\scripts\validation\test-hyperv.ps1
 ```
+
+As an exercise, install Failover Clustering on **both** hosts from elevated
+PowerShell. Review the result and restart each host if requested:
+
+```powershell
+Install-WindowsFeature Failover-Clustering -IncludeManagementTools
+Get-WindowsFeature Failover-Clustering
+```
+
+The automated stage never uninstalls an existing cluster feature.
 
 Follow [networking](networking.md) and complete its live tests before cluster
 work.
@@ -214,9 +251,10 @@ Confirm the Server Core SKU with the command in the README. These commands do
 not guarantee capacity. The initial availability check used one subscription
 in East US 2; verify your own subscription. Parameterize secrets securely;
 avoid putting passwords in shell history or committing `.azure`.
-The `ADMIN_PASSWORD` azd environment setting supplies the shared password for
-the Windows VMs and the router's username/password SSH; no SSH public key is
-provisioned. The local azd environment file stores this password in plaintext.
+The prompted `adminPassword`, or the optional `ADMIN_PASSWORD` azd environment
+setting, supplies the shared password for the Windows VMs and the router's
+username/password SSH; no SSH public key is provisioned. An explicitly set
+`ADMIN_PASSWORD` is stored in plaintext in the local azd environment file.
 Password authentication and credential reuse increase risk; use a unique lab
 password and a private management path. Existing Linux endpoint and demo
 guest images have separate credentials and are not changed by these settings.

@@ -50,10 +50,16 @@ function Test-ComputerSecureChannel { return $global:NestedHvMemberTest.secure }
 function Get-ItemProperty { param($Path); [pscustomobject]@{ InstallationType = 'Server Core' } }
 function Install-WindowsFeature {
     param($Name, [switch] $IncludeManagementTools)
+    if (@($Name).Count -ne 1 -or $Name -ne 'Hyper-V') {
+        throw 'Only Hyper-V should be installed automatically.'
+    }
     [pscustomobject]@{ Success = $true; RestartNeeded = $global:NestedHvMemberTest.restartNeeded }
 }
 function Get-WindowsFeature {
     param($Name)
+    if (@($Name).Count -ne 1 -or $Name -ne 'Hyper-V') {
+        throw 'Automatic readiness must not require clustering features.'
+    }
     foreach ($feature in $Name) {
         [pscustomobject]@{ Name = $feature; Installed = $global:NestedHvMemberTest.installed }
     }

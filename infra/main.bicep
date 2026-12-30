@@ -25,9 +25,12 @@ param storageIp string = '10.10.1.10'
 param hypervSize string = 'Standard_D8s_v7'
 param infrastructureVmSize string = 'Standard_D2s_v7'
 param routerVmSize string = 'Standard_D2s_v7'
+@description('Windows administrator username for this team lab.')
 param windowsAdminUser string
+@description('Unique lab password shared by the Windows and Linux administrators.')
 @secure()
 param adminPassword string
+@description('Linux administrator username for this team lab.')
 param linuxAdminUser string
 param osDiskSku string = 'StandardSSD_LRS'
 @minValue(129)

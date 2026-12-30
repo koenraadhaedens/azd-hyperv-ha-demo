@@ -1,4 +1,6 @@
 [CmdletBinding()]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'Mocks share state across script scopes and clean it afterward.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '', Justification = 'The test helper checks expected failure cases.')]
 param()
 $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\deploy\check-existing-vnet.ps1'
@@ -7,6 +9,7 @@ $env:AZURE_ENV_NAME = 'test'
 $global:VnetTest = @{
     groupExists = $true; groupOwned = $true; mode = ''; failList = $false
     missingVm = $false; conflictingNsg = $false; unrelatedResource = $false
+    locationMissing = $false; savedLocation = ''; checkedGroup = ''
     vnets = @(@{
         name = 'vnet-lab'; location = 'eastus2'
         tags = @{ 'azd-env-name' = 'test'; purpose = 'experimental-nested-hyperv' }
@@ -16,10 +19,17 @@ $global:VnetTest = @{
 }
 function azd {
     $global:LASTEXITCODE = 0
+    if ($args[0] -eq 'env' -and $args[1] -eq 'get-values') {
+        if (-not $global:VnetTest.locationMissing) { return 'AZURE_LOCATION="eastus2"' }
+        return
+    }
     if ($args[0] -eq 'env' -and $args[1] -eq 'get-value') {
         switch ($args[2]) {
             'AZURE_SUBSCRIPTION_ID' { return 'test-subscription' }
-            'AZURE_LOCATION' { return 'eastus2' }
+            'AZURE_LOCATION' {
+                if ($global:VnetTest.locationMissing) { $global:LASTEXITCODE = 1; return }
+                return 'eastus2'
+            }
             default { throw 'Unexpected environment setting.' }
         }
     }
@@ -27,11 +37,16 @@ function azd {
         $global:VnetTest.mode = $args[3]
         return
     }
+    if ($args[0] -eq 'env' -and $args[1] -eq 'set' -and $args[2] -eq 'AZURE_LOCATION') {
+        $global:VnetTest.savedLocation = $args[3]
+        return
+    }
     throw 'Unexpected azd command.'
 }
 function az {
     $global:LASTEXITCODE = 0
     if ($args[0] -eq 'group' -and $args[1] -eq 'exists') {
+        $global:VnetTest.checkedGroup = $args[[Array]::IndexOf($args, '--name') + 1]
         return $global:VnetTest.groupExists.ToString().ToLowerInvariant()
     }
     if ($args[0] -eq 'group' -and $args[1] -eq 'show') {
@@ -99,9 +114,21 @@ try {
     Expect-Failure 'Conflicting NSG priority' 'reserved VXLAN priority'
     $global:VnetTest.conflictingNsg = $false
     $global:VnetTest.groupExists = $false
+    $global:VnetTest.locationMissing = $true
+    $env:AZURE_ENV_NAME = 'team1'
     & $script | Out-Null
-    if ($global:VnetTest.mode -ne 'create') { throw 'A new lab did not select VNet creation.' }
+    if ($global:VnetTest.mode -ne 'create' -or $global:VnetTest.checkedGroup -ne 'rg-team1' -or
+        $global:VnetTest.savedLocation) { throw 'A new team did not safely defer location selection.' }
+    $env:AZURE_ENV_NAME = 'team2'
+    & $script | Out-Null
+    if ($global:VnetTest.checkedGroup -ne 'rg-team2') { throw 'Team resource groups are not isolated.' }
+    $env:AZURE_ENV_NAME = 'test'
     $global:VnetTest.groupExists = $true
+    & $script | Out-Null
+    if ($global:VnetTest.mode -ne 'existing' -or $global:VnetTest.savedLocation -ne 'eastus2') {
+        throw 'An owned existing lab did not reuse its location.'
+    }
+    $global:VnetTest.locationMissing = $false
     $global:VnetTest.groupOwned = $false
     Expect-Failure 'Unrelated resource group' 'resource group does not belong'
     $global:VnetTest.groupOwned = $true

@@ -1,14 +1,11 @@
 # Experimental nested Hyper-V HA lab
 
-**Incomplete and untested.** The repository includes Azure VM templates and
-individual configuration, validation, and demo scripts, but it does not
-orchestrate a complete deployment. `azd up` and `azd provision` can create
-billable resources and attempt the domain/DNS stage but will not configure
-the cluster. Domain joins and Hyper-V feature checks passed on an existing
-Azure deployment, but fresh forest promotion has not been independently
-verified. After that stage, the hook deliberately reports the remaining
-incomplete lab as an error; do not treat the scripts as a validated
-end-to-end lab.
+**Experimental; a fresh team deployment has not been tested end to end.**
+`azd up` creates billable Azure resources and attempts AD/DNS, domain joins
+and Hyper-V installation. Storage configuration, Failover Clustering feature
+installation and cluster creation are exercises. The experimental VXLAN
+proof is optional and is not enabled by default. A successful automated stage
+does not establish that the cluster or networking tests passed.
 
 For an existing lab, the template preserves existing VMs, disks, NICs, VNet,
 route table and Bastion rather than redeploying them. An expanded preview
@@ -45,8 +42,8 @@ have not been validated.
   automated provisioning, guest mobility and native Azure workload routing
   remain unverified. See [networking](docs/networking.md).
 * The post-provision hook attempts to promote DC01 into `contoso.local`,
-  configure DNS, join the three Windows members and install Hyper-V and
-  clustering features on the hosts. The members' secure channels and both
+  configure DNS, join the three Windows members and install Hyper-V on the
+  hosts. The members' secure channels and both
   hosts' installed features and VMMS services passed checks on an existing
   deployment. Local nested endpoint and proof guests were started manually.
 * Individual [domain](scripts/domain), [Hyper-V](scripts/hyperv),
@@ -58,6 +55,33 @@ See [architecture](docs/architecture.md), [networking](docs/networking.md),
 [deployment](docs/deployment.md), [instructor guide](docs/demo-guide.md) and
 [known limitations](docs/known-limitations.md). DC01, STORAGE01, ROUTER01 and
 each host-local Linux endpoint are independent single points of failure.
+
+## Team quick start
+
+After signing in with `az login` and `azd auth login`, run in a fresh checkout:
+
+```powershell
+azd up
+```
+
+When prompted for the environment name, enter a **unique team identifier**
+such as `hackathon-team1`; the resource group is `rg-hackathon-team1`.
+Choose the subscription and location and enter the Windows and Linux
+administrator usernames and a unique password when prompted. Record the
+password securely. Multiple teams can reuse the IP ranges in separate,
+unpeered VNets. Agree on unique names across the entire subscription: the
+same name refers to the same lab, not a second copy.
+
+In an existing checkout, `azd up` uses its currently selected environment
+instead of prompting for a new one. Use `azd env new hackathon-team2` first
+to select a new team, and check the selection before every `azd up` or
+`azd down`. See [deployment](docs/deployment.md) for limitations, optional
+overlay setup, and safe retries.
+
+Do not create or commit a pre-filled `.env`. Azure Developer CLI generates
+and uses its own ignored local `.azure/<environment>/.env` and configuration;
+this is normal azd state and cannot be omitted from this workflow. The router
+NIC ID is an output calculated from the deployed resources, not an input.
 
 ## Prerequisites
 

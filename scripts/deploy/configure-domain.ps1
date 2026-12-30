@@ -30,6 +30,17 @@ $settingNames = @(& azd env get-values --environment $environment | ForEach-Obje
     if ($_ -match '^([A-Z_][A-Z0-9_]*)=') { $Matches[1] }
 })
 if ($LASTEXITCODE -ne 0) { throw 'Unable to read azd environment settings.' }
+function Get-AzdParameter {
+    param([string] $Name, [string] $ParameterName)
+    if ($Name -in $settingNames) { return Get-AzdSetting -Name $Name }
+    $json = & azd env config get "infra.parameters.$ParameterName" --environment $environment
+    if ($LASTEXITCODE -ne 0) { throw "The azd parameter $ParameterName is missing or inaccessible." }
+    $value = $json | ConvertFrom-Json
+    if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) {
+        throw "The azd parameter $ParameterName must be a nonempty string."
+    }
+    return $value
+}
 $imageSettings = @('NESTED_LINUX_IMAGE_URI', 'NESTED_LINUX_IMAGE_SHA512')
 $presentImageSettings = @($imageSettings | Where-Object { $_ -in $settingNames })
 if ($presentImageSettings.Count -eq 1) {
@@ -61,7 +72,7 @@ if ($DomainName -notmatch '^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-
 if ($AgentTimeoutSeconds -lt 60 -or $DomainTimeoutSeconds -lt 60) { throw 'Timeouts must be at least 60 seconds.' }
 $subscription = Get-AzdSetting -Name 'AZURE_SUBSCRIPTION_ID'
 $location = Get-AzdSetting -Name 'AZURE_LOCATION'
-$password = Get-AzdSetting -Name 'ADMIN_PASSWORD'
+$password = Get-AzdParameter -Name 'ADMIN_PASSWORD' -ParameterName 'adminPassword'
 $resourceGroup = "rg-$environment"
 $managedCommand = Join-Path $PSScriptRoot 'invoke-managed-command.ps1'
 $domainScripts = Join-Path $PSScriptRoot '..\domain'
@@ -208,8 +219,8 @@ $credential = [pscredential]::new($JoinUser, $securePassword)
 '@ + "`n" + $joinSource + "`n" + @'
 } -DomainName $DomainName -DcIp $DcIp -Credential $credential
 '@
-$joinUser = '{0}\{1}' -f $NetbiosName, (Get-AzdSetting -Name 'WINDOWS_ADMIN_USER')
-$joinPassword = Get-AzdSetting -Name 'ADMIN_PASSWORD'
+$joinUser = '{0}\{1}' -f $NetbiosName, (Get-AzdParameter -Name 'WINDOWS_ADMIN_USER' -ParameterName 'windowsAdminUser')
+$joinPassword = Get-AzdParameter -Name 'ADMIN_PASSWORD' -ParameterName 'adminPassword'
 try {
     foreach ($vm in @('HV01', 'HV02', 'STORAGE01')) {
         Write-Output "Joining $vm to $DomainName."
@@ -255,4 +266,4 @@ if ($presentImageSettings.Count -eq 2) {
         -ImageUri $overlayImageUri -ImageSha512 $overlayImageSha512 `
         -ImageFormat $overlayImageFormat -AllowWildcardExternal
 }
-throw "Domain joins and Hyper-V installation completed, but the remaining cluster lab is not automated. See docs/deployment.md."
+Write-Output 'Domain joins and Hyper-V setup completed. Storage, Failover Clustering and cluster creation are manual exercises.'

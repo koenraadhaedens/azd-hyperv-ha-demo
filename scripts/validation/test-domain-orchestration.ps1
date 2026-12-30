@@ -25,12 +25,17 @@ $global:NestedHvDomainTest = @{
     hyperv = @{ HV01 = $false; HV02 = $false }
     pending = @{}
     imageMode = ''
+    configMode = $true
+    configMissing = $false
 }
 
 function azd {
     $global:LASTEXITCODE = 0
     if ($args[0] -eq 'env' -and $args[1] -eq 'get-values') {
-        $values = @('AZURE_ENV_NAME="mock"', 'ADMIN_PASSWORD="fake-protected-value"')
+        $values = @('AZURE_ENV_NAME="mock"')
+        if (-not $global:NestedHvDomainTest.configMode) {
+            $values += 'ADMIN_PASSWORD="fake-protected-value"', 'WINDOWS_ADMIN_USER="adminuser"'
+        }
         if ($global:NestedHvDomainTest.imageMode -in @('partial', 'no-opt-in')) {
             $values += 'NESTED_LINUX_IMAGE_URI="https://example.test/image.tar.xz"'
         }
@@ -38,6 +43,15 @@ function azd {
             $values += 'NESTED_LINUX_IMAGE_SHA512="fake-digest"'
         }
         return $values
+    }
+    if ($args[0] -eq 'env' -and $args[1] -eq 'config' -and $args[2] -eq 'get') {
+        if (-not $global:NestedHvDomainTest.configMode) { throw 'Unexpected config lookup.' }
+        if ($global:NestedHvDomainTest.configMissing) { $global:LASTEXITCODE = 1; return }
+        switch ($args[3]) {
+            'infra.parameters.adminPassword' { return '"fake-protected-value"' }
+            'infra.parameters.windowsAdminUser' { return '"adminuser"' }
+            default { throw 'Unexpected azd parameter.' }
+        }
     }
     if ($args[0] -eq 'env' -and $args[1] -eq 'get-value') {
         switch ($args[2]) {
@@ -211,13 +225,7 @@ function Invoke-WebRequest {
 function Start-Sleep { param($Seconds) }
 
 function Invoke-TestOrchestrator {
-    try {
-        & $orchestrator -AgentTimeoutSeconds 60 -DomainTimeoutSeconds 60 | Out-Null
-    } catch {
-        if ($_.Exception.Message -like '*remaining cluster lab is not automated*') { return }
-        throw
-    }
-    throw 'Incomplete cluster automation was reported as successful.'
+    & $orchestrator -AgentTimeoutSeconds 60 -DomainTimeoutSeconds 60 | Out-Null
 }
 
 try {
@@ -231,6 +239,7 @@ try {
     }
     $global:NestedHvDomainTest.restarts.Clear()
     $global:NestedHvDomainTest.members.HV02 = $false
+    $global:NestedHvDomainTest.configMode = $false
     Invoke-TestOrchestrator
     if ($global:NestedHvDomainTest.restarts.Count -ne 1 -or
         $global:NestedHvDomainTest.restarts[0] -ne 'HV02') {
@@ -271,6 +280,14 @@ try {
         if ($_.Exception.Message -notlike '*Managed Run Command*failed*') { throw }
     }
     if ($global:NestedHvDomainTest.dnsUpdated) { throw 'VNet DNS changed after the forest command failed.' }
+    $global:NestedHvDomainTest.configMode = $true
+    $global:NestedHvDomainTest.configMissing = $true
+    try {
+        & $orchestrator -AgentTimeoutSeconds 60 -DomainTimeoutSeconds 60 | Out-Null
+        throw 'A missing prompted credential was accepted.'
+    } catch {
+        if ($_.Exception.Message -notlike '*parameter adminPassword is missing or inaccessible*') { throw }
+    }
     Write-Output 'Domain and Hyper-V ordering, protected secrets, resume and failure tests passed (mocked Azure).'
 } finally {
     Remove-Item Function:\az, Function:\azd, Function:\Get-Content, Function:\Invoke-WebRequest, Function:\Start-Sleep

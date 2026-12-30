@@ -4,13 +4,13 @@ An initial Azure deployment created five VMs but failed and did not configure
 the lab. Both Hyper-V hosts reported Windows Server 2025 Server Core. The
 following acceptance items remain unvalidated:
 
-* End-to-end `azd up`, cluster setup and teardown validation are not
-  implemented. The AD/DNS and member bootstrap hook handles reboots and
+* End-to-end `azd up` and teardown have not been validated. Cluster setup is
+  an exercise rather than an automated stage. The AD/DNS and member bootstrap hook handles reboots and
   resume using managed Run Command. Member joins and Hyper-V feature checks
   passed on an existing Azure deployment; fresh forest promotion and nested
   guest startup remain unverified.
-  Successful completion of this partial stage deliberately returns an error
-  because the remaining cluster lab is not automated.
+  Successful completion of the selected stages does not validate the manual
+  storage and cluster work or the optional overlay.
 * Host WinNAT applies to VXLAN transport only; mapping and UDP behavior in
   Azure, Linux endpoint provisioning, persistence, host/guest firewall rules,
   cross-host learning, routing and IP retention remain unverified.
