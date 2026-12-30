@@ -98,7 +98,7 @@ if ($response.StatusCode -notin @(200, 202, 204, 404)) {
     throw "Run Command $commandName succeeded on $VmName, but cleanup failed with HTTP $($response.StatusCode)."
 }
 if ($response.StatusCode -eq 202) {
-    $cleanupDeadline = [DateTime]::UtcNow.AddSeconds(120)
+    $cleanupDeadline = [DateTime]::UtcNow.AddSeconds(600)
     $removed = $false
     do {
         Start-Sleep -Seconds 5

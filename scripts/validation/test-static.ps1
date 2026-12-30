@@ -21,6 +21,23 @@ $nsgs = @($resources | Where-Object type -eq 'Microsoft.Network/networkSecurityG
 if ($nics.Count -ne 1 -or $vnets.Count -ne 1 -or $nsgs.Count -ne 1) {
     throw 'Expected one gateway NIC, VNet and router NSG.'
 }
+if ($vnets[0].condition -ne "[equals(parameters('vnetMode'), 'create')]" -or
+    $deployments[0].properties.parameters.vnetMode.value -ne "[parameters('vnetMode')]" -or
+    "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]" -notin @($nics[0].dependsOn)) {
+    throw 'Existing VNets must be preserved, and a new VNet must precede the router NIC.'
+}
+$networkWrites = @($resources | Where-Object type -in @(
+    'Microsoft.Network/virtualNetworks', 'Microsoft.Network/networkInterfaces',
+    'Microsoft.Network/networkSecurityGroups', 'Microsoft.Network/routeTables'
+))
+if ($networkWrites.Count -ne 4 -or
+    @($networkWrites | Where-Object condition -ne "[equals(parameters('vnetMode'), 'create')]").Count) {
+    throw 'Existing VNet, route table, router NSG and NIC must not be redeployed.'
+}
+$group = @($template.resources | Where-Object type -eq 'Microsoft.Resources/resourceGroups')
+if ($group.Count -ne 1 -or $group[0].condition -ne "[equals(parameters('vnetMode'), 'create')]") {
+    throw 'The existing resource group must not be redeployed.'
+}
 if (-not $nics[0].properties.enableIPForwarding) {
     throw 'Gateway NIC must enable IP forwarding.'
 }
@@ -41,6 +58,9 @@ if ($template.parameters.adminPassword.type -ne 'secureString') {
 }
 $windowsModule = @($template.resources | Where-Object { $_.copy.name -eq 'windows' })
 if ($windowsModule.Count -ne 1) { throw 'Expected a Windows VM module loop.' }
+if ($windowsModule[0].condition -ne "[equals(parameters('vnetMode'), 'create')]") {
+    throw 'Existing Windows VMs, disks, NICs and NSGs must not be redeployed.'
+}
 if ($windowsModule[0].properties.parameters.adminPassword.value -ne "[parameters('adminPassword')]") {
     throw 'Windows VMs must receive the shared secure administrator password.'
 }
@@ -61,29 +81,53 @@ if ($windowsNsg.Count -ne 1 -or $rdp.Count -ne 1) {
 }
 $vxlanPeers = $windowsModule[0].properties.parameters.vxlanPeerIps
 $expectedVxlanPeers = "[if(equals(variables('windowsMachines')[copyIndex()].name, 'HV01'), createObject('value', createArray(parameters('hostTwoIp'), parameters('routerIp'))), if(equals(variables('windowsMachines')[copyIndex()].name, 'HV02'), createObject('value', createArray(parameters('hostOneIp'), parameters('routerIp'))), createObject('value', createArray())))]"
-$vxlan = @($windowsResources | Where-Object {
+$vxlanModule = @($windowsResources | Where-Object {
+    $_.type -eq 'Microsoft.Resources/deployments' -and
+    $_.condition -eq "[not(empty(parameters('vxlanPeerIps')))]"
+})
+if ($vxlanModule.Count -ne 1 -or
+    $vxlanModule[0].properties.parameters.peerIps.value -ne "[parameters('vxlanPeerIps')]") {
+    throw 'New host VXLAN rules must use the shared rule module.'
+}
+$vxlanResources = @($vxlanModule[0].properties.template.resources)
+$vxlan = @($vxlanResources | Where-Object {
     $_.type -eq 'Microsoft.Network/networkSecurityGroups/securityRules' -and
-    $_.condition -eq "[not(empty(parameters('vxlanPeerIps')))]" -and
     $_.name -like "*'vxlan-udp'*" -and $_.properties.priority -eq 105 -and
     $_.properties.direction -eq 'Inbound' -and
     $_.properties.access -eq 'Allow' -and $_.properties.protocol -eq 'Udp' -and
-    $_.properties.sourceAddressPrefixes -eq "[parameters('vxlanPeerIps')]" -and
+    $_.properties.sourceAddressPrefixes -eq "[parameters('peerIps')]" -and
     $_.properties.destinationAddressPrefix -eq "[parameters('privateIp')]" -and
     $_.properties.destinationPortRange -eq "[string(parameters('vxlanPort'))]"
 })
-$denyVxlan = @($windowsResources | Where-Object {
+$denyVxlan = @($vxlanResources | Where-Object {
     $_.type -eq 'Microsoft.Network/networkSecurityGroups/securityRules' -and
-    $_.condition -eq "[not(empty(parameters('vxlanPeerIps')))]" -and
     $_.name -like "*'deny-other-vxlan-udp'*" -and $_.properties.priority -eq 106 -and
     $_.properties.direction -eq 'Inbound' -and $_.properties.access -eq 'Deny' -and
     $_.properties.protocol -eq 'Udp' -and $_.properties.sourceAddressPrefix -eq '*' -and
     $_.properties.destinationAddressPrefix -eq "[parameters('privateIp')]" -and
     $_.properties.destinationPortRange -eq "[string(parameters('vxlanPort'))]"
 })
+if ($denyVxlan.Count -eq 1 -and
+    "[resourceId('Microsoft.Network/networkSecurityGroups/securityRules', parameters('nsgName'), 'vxlan-udp')]" -notin @($denyVxlan[0].dependsOn)) {
+    throw 'The VXLAN allow rule must be created before the deny rule on the same NSG.'
+}
 $generalUdp = @($windowsNsg.properties.securityRules | Where-Object name -eq 'lab-udp')
 if ($vxlanPeers -cne $expectedVxlanPeers -or $vxlan.Count -ne 1 -or $denyVxlan.Count -ne 1 -or $generalUdp.Count -ne 1 -or
     '4789' -in $generalUdp[0].properties.destinationPortRanges) {
     throw 'VXLAN UDP must be allowed only from the other host and router, and only on Hyper-V hosts.'
+}
+$existingRules = @($template.resources | Where-Object { $_.copy.name -eq 'existingHostVxlanRules' })
+$expectedHostCount = "[length(createArray(createObject('name', 'HV01', 'ip', parameters('hostOneIp'), 'peer', parameters('hostTwoIp')), createObject('name', 'HV02', 'ip', parameters('hostTwoIp'), 'peer', parameters('hostOneIp'))))]"
+if ($existingRules.Count -ne 1 -or
+    $existingRules[0].condition -ne "[equals(parameters('vnetMode'), 'existing')]" -or
+    $existingRules[0].copy.count -ne $expectedHostCount -or
+    (@($existingRules[0].properties.template.resources | Where-Object {
+        $_.type -ne 'Microsoft.Network/networkSecurityGroups/securityRules'
+    })).Count -or
+    @($existingRules[0].properties.template.resources).Count -ne 2 -or
+    (ConvertTo-Json -InputObject @($existingRules[0].properties.template.resources) -Depth 20 -Compress) -cne
+    (ConvertTo-Json -InputObject $vxlanResources -Depth 20 -Compress)) {
+    throw 'Existing mode may deploy only the two targeted VXLAN rules on each host.'
 }
 $dnsPrefix = $windowsModule[0].properties.parameters.dnsClientPrefix
 $expectedDnsPrefix = "[if(equals(variables('windowsMachines')[copyIndex()].name, 'DC01'), createObject('value', parameters('vnetPrefix')), createObject('value', ''))]"
@@ -110,6 +154,9 @@ if (@($windowsResources | Where-Object type -eq 'Microsoft.Network/publicIPAddre
 }
 $routerModule = @($template.resources | Where-Object name -eq 'vm-router01')
 if ($routerModule.Count -ne 1) { throw 'Expected one router VM module.' }
+if ($routerModule[0].condition -ne "[equals(parameters('vnetMode'), 'create')]") {
+    throw 'The existing router VM must not be redeployed.'
+}
 $routerTemplate = $routerModule[0].properties.template
 if ($routerTemplate.parameters.adminPassword.type -ne 'secureString' -or
     $routerModule[0].properties.parameters.adminPassword.value -ne "[parameters('adminPassword')]") {
@@ -148,6 +195,7 @@ $bastionModule = @($template.resources | Where-Object {
     $_.type -eq 'Microsoft.Resources/deployments' -and $_.name -eq 'bastion'
 })
 if ($bastionModule.Count -ne 1 -or
+    $bastionModule[0].condition -ne "[equals(parameters('vnetMode'), 'create')]" -or
     $bastionModule[0].properties.parameters.subnetId.value -notmatch 'outputs\.bastionSubnetId\.value') {
     throw 'Bastion must use the dedicated subnet from the network deployment.'
 }

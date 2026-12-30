@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a sensitive, compressed NoCloud seed from a password hash on stdin."""
+"""Build a compressed NoCloud seed, optionally using a password hash on stdin."""
 
 import argparse
 import base64
@@ -27,7 +27,10 @@ def mac(value):
 
 
 def make_seed(args, password_hash):
-    if not re.fullmatch(r"\$6\$(?:rounds=\d+\$)?[./a-zA-Z0-9]{1,16}\$[./a-zA-Z0-9]{86}", password_hash):
+    no_login = getattr(args, "no_login", False)
+    if no_login and (password_hash or args.username):
+        raise ValueError("A no-login seed must not contain a username or password hash.")
+    if not no_login and not re.fullmatch(r"\$6\$(?:rounds=\d+\$)?[./a-zA-Z0-9]{1,16}\$[./a-zA-Z0-9]{86}", password_hash):
         raise ValueError("Expected a complete SHA-512 crypt password hash on stdin.")
     subnet = ipaddress.IPv4Network(args.ip + "/24", strict=False)
     if (ipaddress.IPv4Address(args.gateway) not in subnet or
@@ -59,6 +62,7 @@ def make_seed(args, password_hash):
         }
         peers = " ".join(args.peer)
         vxlan_script = Path(__file__).with_name("configure-vxlan.sh").read_text(encoding="utf-8")
+        ensure_script = Path(__file__).with_name("ensure-endpoint.sh").read_text(encoding="utf-8")
         script = """#!/bin/bash
 set -euo pipefail
 iptables -nL NESTEDHV_VXLAN >/dev/null 2>&1 || iptables -N NESTEDHV_VXLAN
@@ -69,7 +73,7 @@ done
 iptables -A NESTEDHV_VXLAN -j DROP
 iptables -C INPUT -i underlay0 -p udp --dport 4789 -j NESTEDHV_VXLAN 2>/dev/null ||
   iptables -I INPUT 1 -i underlay0 -p udp --dport 4789 -j NESTEDHV_VXLAN
-bash /usr/local/sbin/configure-vxlan.sh endpoint underlay0 LOCAL_IP overlay0 PEERS
+bash /usr/local/sbin/ensure-endpoint.sh underlay0 LOCAL_IP overlay0 PEERS
 echo NESTEDHV-VXLAN-READY > /dev/ttyS0
 """.replace("PEERS", peers).replace("LOCAL_IP", args.ip)
         unit = """[Unit]
@@ -83,12 +87,35 @@ RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
 """
+        status_script = """#!/bin/bash
+set -u
+while true; do
+  if systemctl is-active --quiet nestedhv-vxlan.service &&
+      bash /usr/local/sbin/ensure-endpoint.sh underlay0 LOCAL_IP overlay0 PEERS >/dev/null 2>&1; then
+    echo NESTEDHV-VXLAN-READY > /dev/ttyS0
+  fi
+  sleep 15
+done
+""".replace("PEERS", peers).replace("LOCAL_IP", args.ip)
+        status_unit = """[Unit]
+Description=Nested Hyper-V endpoint status
+Requires=nestedhv-vxlan.service
+After=nestedhv-vxlan.service
+[Service]
+ExecStart=/usr/local/sbin/nestedhv-status
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+"""
         files = [
             ("/usr/local/sbin/configure-vxlan.sh", "0755", vxlan_script),
+            ("/usr/local/sbin/ensure-endpoint.sh", "0755", ensure_script),
             ("/usr/local/sbin/nestedhv-vxlan", "0755", script),
+            ("/usr/local/sbin/nestedhv-status", "0755", status_script),
             ("/etc/systemd/system/nestedhv-vxlan.service", "0644", unit),
+            ("/etc/systemd/system/nestedhv-status.service", "0644", status_unit),
         ]
-        services = ["nestedhv-vxlan.service"]
+        services = ["nestedhv-vxlan.service", "nestedhv-status.service"]
     else:
         if args.overlay_mac or len(args.peer) != 1 or args.peer[0] == args.ip:
             raise ValueError("Guest requires one distinct peer IP and no second MAC.")
@@ -141,8 +168,8 @@ WantedBy=multi-user.target
     config = {
         "hostname": args.hostname,
         "disable_root": True,
-        "ssh_pwauth": True,
-        "users": [{
+        "ssh_pwauth": not no_login,
+        "users": [] if no_login else [{
             "name": args.username,
             "groups": ["sudo"],
             "shell": "/bin/bash",
@@ -175,7 +202,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("role", choices=("endpoint", "guest"))
     parser.add_argument("--hostname", required=True)
-    parser.add_argument("--username", required=True)
+    parser.add_argument("--username")
+    parser.add_argument("--no-login", action="store_true",
+                        help="Create a proof VM without a cloud-init user or password login.")
     parser.add_argument("--mac", required=True, type=mac)
     parser.add_argument("--overlay-mac", type=mac)
     parser.add_argument("--ip", required=True, type=ipv4)
@@ -184,10 +213,10 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", args.hostname):
         parser.error("Hostname must be a lowercase DNS label.")
-    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", args.username):
+    if not args.no_login and (not args.username or not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", args.username)):
         parser.error("Username must be a valid lowercase Linux account name.")
     try:
-        print(make_seed(args, sys.stdin.readline().strip()))
+        print(make_seed(args, "" if args.no_login else sys.stdin.readline().strip()))
     except ValueError as exc:
         parser.error(str(exc))
 

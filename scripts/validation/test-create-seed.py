@@ -4,6 +4,8 @@ import importlib.util
 import io
 import json
 import pathlib
+import subprocess
+import sys
 import types
 import unittest
 
@@ -48,6 +50,12 @@ class SeedTests(unittest.TestCase):
         script = next(item["content"] for item in config["write_files"] if item["path"].endswith("nestedhv-vxlan"))
         self.assertIn("10.10.0.12 10.10.1.20", script)
         self.assertIn("iptables -A NESTEDHV_VXLAN -j DROP", script)
+        self.assertIn("ensure-endpoint.sh underlay0", script)
+        self.assertTrue(any(item["path"].endswith("ensure-endpoint.sh") for item in config["write_files"]))
+        status = next(item["content"] for item in config["write_files"] if item["path"].endswith("nestedhv-status"))
+        self.assertIn("systemctl is-active --quiet nestedhv-vxlan.service", status)
+        self.assertIn("ensure-endpoint.sh underlay0", status)
+        self.assertIn("NESTEDHV-VXLAN-READY", status)
         self.assertEqual(config["users"][0]["passwd"], FAKE_HASH)
 
     def test_guest_seed_uses_overlay_and_connectivity_probe(self):
@@ -73,6 +81,34 @@ class SeedTests(unittest.TestCase):
         args.overlay_mac = args.mac
         with self.assertRaises(ValueError):
             seed.make_seed(args, FAKE_HASH)
+
+    def test_no_login_seed_has_no_account_or_password(self):
+        args = self.endpoint()
+        args.no_login = True
+        args.username = None
+        content = files(seed.make_seed(args, ""))
+        config = json.loads(content["user-data"].removeprefix("#cloud-config\n"))
+        self.assertEqual(config["users"], [])
+        self.assertFalse(config["ssh_pwauth"])
+        self.assertTrue(config["disable_root"])
+        self.assertNotIn("passwd", content["user-data"])
+        with self.assertRaises(ValueError):
+            seed.make_seed(args, FAKE_HASH)
+        args.username = "adminuser"
+        with self.assertRaises(ValueError):
+            seed.make_seed(args, "")
+
+    def test_no_login_cli_does_not_require_stdin(self):
+        result = subprocess.run(
+            [sys.executable, str(path), "guest", "--no-login", "--hostname", "guest-01",
+             "--mac", "00:15:5d:01:01:01", "--ip", "172.20.10.11",
+             "--gateway", "172.20.10.1", "--peer", "172.20.10.12"],
+            input="", text=True, capture_output=True, check=True, timeout=10,
+        )
+        content = files(result.stdout)
+        config = json.loads(content["user-data"].removeprefix("#cloud-config\n"))
+        self.assertEqual(config["users"], [])
+        self.assertFalse(config["ssh_pwauth"])
 
 
 if __name__ == "__main__":

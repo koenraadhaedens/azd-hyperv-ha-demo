@@ -2,8 +2,9 @@
 param()
 $ErrorActionPreference = 'Stop'
 $helper = Join-Path $PSScriptRoot '..\networking\configure-host-underlay.ps1'
-$global:NestedHvUnderlayTest = @{ Mapping = $null; Calls = @(); FailMapping = $false; Created = $null }
+$global:NestedHvUnderlayTest = @{ Mapping = $null; Calls = @(); FailMapping = $false; Created = $null; Routes = @() }
 
+function Get-NetRoute { param($AddressFamily) $global:NestedHvUnderlayTest.Routes }
 function Get-NetIPAddress {
     param($AddressFamily, $IPAddress, $InterfaceAlias, $ErrorAction)
     if ($IPAddress) { return [pscustomobject]@{ IPAddress = $IPAddress } }
@@ -94,6 +95,21 @@ try {
     } catch {
         if ($_.Exception.Message -notlike '*every IPv4 source*') { throw }
     }
+    $global:NestedHvUnderlayTest.Routes = @(
+        [pscustomobject]@{ DestinationPrefix = '192.168.0.0/16'; InterfaceAlias = 'Ethernet' }
+    )
+    try {
+        Invoke-Underlay -Wildcard | Out-Null
+        throw 'Overlapping host route was accepted.'
+    } catch {
+        if ($_.Exception.Message -notlike '*overlaps the proposed underlay*') { throw }
+    }
+    $global:NestedHvUnderlayTest.Routes = @(
+        [pscustomobject]@{ DestinationPrefix = '192.168.241.0/24'; InterfaceAlias = 'vEthernet (VXLAN-Underlay)' }
+    )
+    $global:NestedHvUnderlayTest.Mapping.RemoteExternalIPAddressPrefix = '10.10.0.0/23'
+    $global:NestedHvUnderlayTest.FailMapping = $false
+    Invoke-Underlay -Wildcard | Out-Null
     Write-Output 'Host underlay mapping and safety checks passed.'
 } finally {
     Remove-Variable -Name NestedHvUnderlayTest -Scope Global

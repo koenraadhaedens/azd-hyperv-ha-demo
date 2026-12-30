@@ -5,6 +5,12 @@ targetScope = 'subscription'
 param environmentName string
 param location string
 
+@allowed([
+  'create'
+  'existing'
+])
+param vnetMode string
+
 param vnetPrefix string = '10.10.0.0/16'
 param managementPrefix string = '10.10.0.0/24'
 param infrastructurePrefix string = '10.10.1.0/24'
@@ -36,17 +42,23 @@ var tags = {
   purpose: 'experimental-nested-hyperv'
 }
 
-resource resourceGroup 'Microsoft.Resources/resourceGroups@2024-03-01' = {
+resource resourceGroup 'Microsoft.Resources/resourceGroups@2024-03-01' = if (vnetMode == 'create') {
   name: 'rg-${environmentName}'
   location: location
   tags: tags
 }
 
+resource existingResourceGroup 'Microsoft.Resources/resourceGroups@2024-03-01' existing = {
+  name: 'rg-${environmentName}'
+}
+
 module network './modules/network.bicep' = {
-  scope: resourceGroup
+  scope: existingResourceGroup
   name: 'network'
+  dependsOn: [resourceGroup]
   params: {
     location: location
+    vnetMode: vnetMode
     tags: tags
     vnetPrefix: vnetPrefix
     managementPrefix: managementPrefix
@@ -106,9 +118,9 @@ var windowsMachines = [
   }
 ]
 
-module windows './modules/windows-vm.bicep' = [for machine in windowsMachines: {
+module windows './modules/windows-vm.bicep' = [for machine in windowsMachines: if (vnetMode == 'create') {
   name: 'vm-${machine.name}'
-  scope: resourceGroup
+  scope: existingResourceGroup
   params: {
     location: location
     tags: tags
@@ -130,9 +142,9 @@ module windows './modules/windows-vm.bicep' = [for machine in windowsMachines: {
   }
 }]
 
-module bastion './modules/bastion.bicep' = {
+module bastion './modules/bastion.bicep' = if (vnetMode == 'create') {
   name: 'bastion'
-  scope: resourceGroup
+  scope: existingResourceGroup
   params: {
     location: location
     tags: tags
@@ -140,9 +152,9 @@ module bastion './modules/bastion.bicep' = {
   }
 }
 
-module router './modules/linux-vm.bicep' = {
+module router './modules/linux-vm.bicep' = if (vnetMode == 'create') {
   name: 'vm-router01'
-  scope: resourceGroup
+  scope: existingResourceGroup
   params: {
     location: location
     tags: tags
@@ -155,5 +167,20 @@ module router './modules/linux-vm.bicep' = {
   }
 }
 
-output resourceGroupName string = resourceGroup.name
+module existingHostVxlanRules './modules/vxlan-rules.bicep' = [for host in [
+  { name: 'HV01', ip: hostOneIp, peer: hostTwoIp }
+  { name: 'HV02', ip: hostTwoIp, peer: hostOneIp }
+]: if (vnetMode == 'existing') {
+  name: 'existing-vxlan-rules-${host.name}'
+  scope: existingResourceGroup
+  dependsOn: [network]
+  params: {
+    nsgName: 'nsg-${host.name}'
+    privateIp: host.ip
+    peerIps: [host.peer, routerIp]
+    vxlanPort: vxlanPort
+  }
+}]
+
+output resourceGroupName string = existingResourceGroup.name
 output routerNicId string = network.outputs.routerNicId

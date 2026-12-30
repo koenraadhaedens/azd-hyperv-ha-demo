@@ -59,6 +59,31 @@ if ($AllowWildcardExternal -and $hostBits -eq 32) {
 if (-not (Get-NetIPAddress -AddressFamily IPv4 -IPAddress $ExternalIp -ErrorAction SilentlyContinue)) {
     throw 'ExternalIp must be an IPv4 address assigned to this Azure host.'
 }
+$networkBytes = ([ipaddress] $networkText).GetAddressBytes()
+$networkValue = ([uint64] $networkBytes[0] -shl 24) -bor ([uint64] $networkBytes[1] -shl 16) -bor
+    ([uint64] $networkBytes[2] -shl 8) -bor [uint64] $networkBytes[3]
+foreach ($route in @(Get-NetRoute -AddressFamily IPv4)) {
+    if ($route.DestinationPrefix -notmatch '^(\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})$') {
+        throw 'An IPv4 route has an unexpected destination prefix; inspect the host before proceeding.'
+    }
+    $routeIp = $Matches[1]
+    $routeLength = [int] $Matches[2]
+    if ($routeLength -eq 0) { continue }
+    $routeAddress = $null
+    if ($routeLength -gt 32 -or -not [ipaddress]::TryParse($routeIp, [ref] $routeAddress) -or
+        $routeAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+        throw 'An IPv4 route has an invalid destination prefix; inspect the host before proceeding.'
+    }
+    $bytes = $routeAddress.GetAddressBytes()
+    $routeValue = ([uint64] $bytes[0] -shl 24) -bor ([uint64] $bytes[1] -shl 16) -bor
+        ([uint64] $bytes[2] -shl 8) -bor [uint64] $bytes[3]
+    $comparisonLength = [Math]::Min(24, $routeLength)
+    $routeMask = ([uint64] 4294967295 -shl (32 - $comparisonLength)) -band [uint64] 4294967295
+    if (($routeValue -band $routeMask) -eq ($networkValue -band $routeMask) -and
+        ($route.InterfaceAlias -ne "vEthernet ($SwitchName)" -or $routeLength -lt 24)) {
+        throw "Existing route $($route.DestinationPrefix) overlaps the proposed underlay network."
+    }
+}
 $otherNats = @(Get-NetNat | Where-Object Name -ne $NatName)
 if ($otherNats.Count) { throw 'Another WinNAT instance exists; resolve the conflict before using this experimental design.' }
 $nat = Get-NetNat -Name $NatName -ErrorAction SilentlyContinue

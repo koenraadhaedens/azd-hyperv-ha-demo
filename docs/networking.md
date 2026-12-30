@@ -69,6 +69,40 @@ administrators can access the hash; reuse of a domain administrator password
 therefore increases credential exposure. Replace it with separate guest
 credentials before relying on this experimental setup.
 
+For new proof VMs, `create-seed.py` supports `--no-login`: it supplies no
+cloud-init user or password and disables cloud-init password SSH. This avoids
+embedding the shared administrator password in a new seed, but does not
+remove accounts or authorized keys already present in an image. Use only a
+trusted, generalized image and a suitable recovery method. This option and
+the updated endpoint service have local regression tests only; neither has
+been deployed or tested on an actual VM yet. Existing VMs and their seed
+images have not been changed. The opt-in hook and its host provisioning
+helpers are locally tested with mocks, but not yet verified in Azure; see
+the [deployment guide](deployment.md) for requirements and conflict checks.
+
+To recheck two existing proof guests without adopting, replacing or changing
+them, specify their exact Hyper-V VM names:
+
+```powershell
+.\scripts\validation\test-existing-overlay.ps1 -SubscriptionId <subscription-id> -ResourceGroup <resource-group> -Location <location> -GuestOneName <HV01-guest> -GuestTwoName <HV02-guest>
+```
+
+The check reads their serial probe output and runs router-initiated ping, TCP
+and 1450-byte DF IPv4 tests through temporary Azure managed Run Commands.
+It requires the expected gateway and cross-host guest success markers in one
+probe cycle. It does not independently verify guest source IPs, Azure
+workload routing, firewall effectiveness, or migration. The existing guests'
+credential exposure remains unchanged. On 2026-12-30 the guest checks passed
+against `LOCAL-GUEST-01` on HV01 and `LOCAL-GUEST-02` on HV02; the new
+router ping, TCP and 1450-byte DF IPv4 checks also passed to both guests.
+The complete diagnostic passed after allowing more time for temporary Run
+Command cleanup.
+
+The generated endpoint service now uses `ensure-endpoint.sh` to accept a
+matching existing VXLAN configuration or reject partial/conflicting devices
+instead of blindly recreating them on a service restart. It does not repair
+conflicting configuration or independently prove packet filtering.
+
 On each host, the intended independent underlay examples are
 `192.168.241.0/24` on HV01 and `192.168.242.0/24` on HV02. Verify that
 these do not overlap any existing routes, WinNAT or networks:

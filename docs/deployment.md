@@ -2,6 +2,23 @@
 
 ## Current behavior and blockers
 
+The existing-lab path preserves the resource group, VNet, route table,
+router NSG and NIC, Windows VMs, their NICs and NSGs, ROUTER01 and Bastion.
+It declares only the two targeted VXLAN security rules on each host NSG.
+An expanded Azure what-if for the current lab proposed exactly these four
+rule creations and no other resource changes; the revised template has not
+been deployed. `azd provision --preview` skips preprovision and its short
+output does not necessarily show all nested changes. Review an expanded
+what-if before deployment and do not bypass the preprovision checks.
+
+The preprovision hook verifies lab ownership, required VMs, host NIC
+associations and VXLAN rule priority conflicts. It supports the documented
+default host addresses for existing labs and refuses an incomplete existing
+lab rather than silently recreating resources. Consequently, it cannot yet
+resume a partial initial deployment with an existing VNet. Existing-mode
+deployment also does not apply changes to preserved infrastructure; inspect
+and reconcile such changes separately.
+
 `azd up` and `azd provision` can create billable resources. The post-provision
 hook now attempts forest creation, DNS configuration, domain joins for HV01,
 HV02 and STORAGE01, and Hyper-V and Failover Clustering feature installation
@@ -9,7 +26,8 @@ on the hosts. On an existing Azure deployment, all three members joined with
 healthy secure channels and both hosts passed feature and VMMS checks. Fresh
 forest promotion and nested guest startup have not been independently
 verified. The hook deliberately exits with an error after this partial stage
-because the overlay, storage and cluster are not automated.
+because storage and cluster setup are not automated. An opt-in overlay
+orchestration is present, but has only been tested with mocks, not deployed.
 `azd deploy` does not run `postprovision` and is not a substitute. The defaults
 use Dsv7 because the originally requested Dsv5 and B2s sizes were unavailable
 to the selected subscription in East US 2. VM availability and capacity can
@@ -32,13 +50,13 @@ non-overlapping subnet inside the VNet, at least /26 in size. The VM NSGs
 allow this subnet to reach Windows VMs on TCP 3389 and ROUTER01 on TCP 22.
 The VMs themselves do not receive public IPs.
 
-Basic Bastion and the new NSG rules have not yet been deployed or tested.
-If an existing Bastion has the same name, deployment targets that resource;
-the Developer-to-Basic upgrade path in this template is unverified. Review
+Basic Bastion exists in the current lab, but connectivity through it has not
+been tested. The tightened Hyper-V VXLAN NSG rules are not yet deployed.
+The existing-lab path does not modify Bastion. The Developer-to-Basic
+upgrade path is unverified; any separately planned change requires reviewing
 Azure's [upgrade guidance](https://learn.microsoft.com/en-us/azure/bastion/upgrade-sku)
-and a deployment preview first. An upgrade can interrupt sessions, incurs
-additional charges, and cannot be downgraded without recreating Bastion.
-Review VNet changes carefully on an existing lab so custom DNS is preserved.
+first. An upgrade can interrupt sessions, incurs additional charges, and
+cannot be downgraded without recreating Bastion.
 
 After deployment, select a VM in the Azure portal, choose **Connect** >
 **Bastion**, and sign in with an authorized VM account. Use RDP for Windows
@@ -65,12 +83,69 @@ the Windows members after joining and the hosts after feature installation.
 It checks each member's domain secure channel and each host's features and
 VMMS service.
 
+## Optional automated overlay proof
+
+The new overlay stage is experimental and has **not** been run end to end on
+Azure. It creates local, non-clustered proof VMs, not CSV-backed cluster
+roles. Before enabling it, inspect [networking](networking.md), especially
+the wildcard WinNAT risk and the current experiment's existing VMs. The stage
+refuses to proceed if another VM uses either proof switch; it will not delete,
+adopt or replace the existing manual experiment.
+
+The automation currently supports only the documented default topology and
+UDP 4789/VNI 100. It checks the workload UDR, router IP forwarding and the
+two host NSG peer rules before changing guest networking. The NSG check is
+configuration validation, not a substitute for testing effective packet
+filtering. It uses no-login NoCloud seeds; this does not remove existing
+accounts or keys from the supplied image. The generalized Gen2 image must
+already contain cloud-init, systemd, Python 3, iproute2, iptables, curl and
+ping, and support Hyper-V Secure Boot. The hosts must be able to reach the
+image URL; no implicit subnet outbound access or NAT Gateway is enabled.
+
+Install the local Python dependency from `scripts/networking/requirements.txt`.
+Obtain the image SHA-512 from a trusted independent source. With a
+non-secret HTTPS image URL and after reviewing the wildcard mapping:
+
+One candidate is Debian's
+[12 generic amd64 image](https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-amd64-20261217-2695.tar.xz);
+its [published package manifest](https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-amd64-20261217-2695.json)
+lists the required tools and signed boot packages. Obtain and independently
+verify the matching digest from Debian's
+[SHA-512 list](https://cloud.debian.org/images/cloud/bookworm/20261217-2695/SHA512SUMS).
+A previously downloaded copy matched that published digest. The no-login
+automated proof has not been tested with this image.
+
+```powershell
+azd env set NESTED_LINUX_IMAGE_URI "<https-image-url>"
+azd env set NESTED_LINUX_IMAGE_SHA512 "<trusted-128-character-sha512>"
+azd env set NESTED_LINUX_IMAGE_FORMAT "tar.xz"
+azd env set VXLAN_ALLOW_WILDCARD_EXTERNAL "true"
+azd up
+```
+
+Use `raw` rather than `tar.xz` if appropriate. Do not put a signed URL or
+other secret in shell history. Both image settings must be present; the hook
+fails early on incomplete or invalid settings. `azd up` can create or modify
+billable resources: inspect a deployment preview first, including existing
+VNet DNS and NSGs. A successful overlay proof reports guest-to-gateway and
+cross-host ping and TCP, but does **not** prove independently initiated Azure
+workload traffic or migration. The hook still deliberately reports the
+remaining cluster stages as incomplete.
+
+Successful proof VMs and verified images can be reused. On interrupted
+creation, conflicting VM settings, files or image records cause a stop for
+inspection rather than an automatic overwrite or deletion. The host folders
+are restricted to SYSTEM and administrators; do not treat these proof VMs as
+production security boundaries.
+
 If provisioning succeeded but the hook was interrupted, use
 `azd hooks run postprovision --environment <environment>` to retry without
 reprovisioning. If promotion was interrupted after it started, the hook stops
 for manual inspection of the DCPromo logs rather than attempting promotion
 again. Inspect failed or timed-out managed Run Commands and their instance
-views before retrying; Azure limits them to 25 per VM. If a domain join is
+views before retrying; Azure limits them to 25 per VM. If a command succeeded
+but its cleanup timed out, wait until that exact command finishes deleting
+before retrying. If a domain join is
 interrupted during the join operation, inspect the member's NetSetup log and
 `C:\ProgramData\NestedHvLab\domain-join.json` before retrying. A successful
 domain and Hyper-V stage still returns the intentional incomplete-lab error.

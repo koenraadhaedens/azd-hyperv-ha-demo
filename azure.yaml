@@ -3,6 +3,10 @@ name: nested-hyperv-ha-demo
 infra:
   provider: bicep
 hooks:
+  preprovision:
+    shell: pwsh
+    run: ./scripts/deploy/check-existing-vnet.ps1
+    continueOnError: false
   postprovision:
     shell: pwsh
     run: ./scripts/deploy/configure-domain.ps1

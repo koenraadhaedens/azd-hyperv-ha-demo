@@ -10,6 +10,12 @@ verified. After that stage, the hook deliberately reports the remaining
 incomplete lab as an error; do not treat the scripts as a validated
 end-to-end lab.
 
+For an existing lab, the template preserves existing VMs, disks, NICs, VNet,
+route table and Bastion rather than redeploying them. An expanded preview
+proposed only four targeted host VXLAN rules; this revised deployment has not
+been run. See [deployment](docs/deployment.md#current-behavior-and-blockers)
+before provisioning.
+
 Microsoft states that [nested virtualization isn't suitable for Windows
 Server Failover Clustering](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/nested-virtualization).
 This is an experimental learning exercise, not a supported production
@@ -26,7 +32,8 @@ have not been validated.
   The VMs have no public IPs; the Basic Bastion template has a public IP.
 * The template adds Basic Azure Bastion with a dedicated `10.10.3.0/26`
   subnet. Its subnet is allowed to reach Windows VMs on TCP 3389 and the
-  router on TCP 22. Bastion deployment and connectivity are not yet tested.
+  router on TCP 22. Basic Bastion exists in the current lab; connectivity
+  through it has not been tested.
 * HV01 and HV02 use `MicrosoftWindowsServer:WindowsServer:2025-datacenter-core-g2:latest`.
   This is Server Core, not a vCPU limit. The image was available in East US 2,
   and both deployed host guests reported Server Core. Verify the SKU in your region with
@@ -34,12 +41,14 @@ have not been validated.
   Availability can vary by subscription and region.
 * [Networking helpers](scripts/networking) set up an experimental WinNAT
   **VXLAN transport only**, Linux endpoint VMs and a Linux VXLAN bridge.
-  Inbound UDP, MAC learning, guest mobility and Azure routing remain unproven.
+  Cross-host transport and MAC learning passed in a manual experiment;
+  automated provisioning, guest mobility and native Azure workload routing
+  remain unverified. See [networking](docs/networking.md).
 * The post-provision hook attempts to promote DC01 into `contoso.local`,
   configure DNS, join the three Windows members and install Hyper-V and
   clustering features on the hosts. The members' secure channels and both
   hosts' installed features and VMMS services passed checks on an existing
-  deployment. Nested guest startup has not been tested.
+  deployment. Local nested endpoint and proof guests were started manually.
 * Individual [domain](scripts/domain), [Hyper-V](scripts/hyperv),
   [storage](scripts/storage), [cluster](scripts/cluster),
   [validation](scripts/validation) and [demo](scripts/demos) scripts cover

@@ -1,4 +1,9 @@
 param location string
+@allowed([
+  'create'
+  'existing'
+])
+param vnetMode string
 param tags object
 param vnetPrefix string
 param managementPrefix string
@@ -13,7 +18,7 @@ param hostTwoIp string
 param vxlanPort int
 param managementSourcePrefix string
 
-resource routeTable 'Microsoft.Network/routeTables@2024-05-01' = {
+resource routeTable 'Microsoft.Network/routeTables@2024-05-01' = if (vnetMode == 'create') {
   name: 'rt-workloads'
   location: location
   tags: tags
@@ -32,10 +37,13 @@ resource routeTable 'Microsoft.Network/routeTables@2024-05-01' = {
   }
 }
 
-resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
-  name: 'vnet-lab'
+var vnetName = 'vnet-lab'
+
+resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = if (vnetMode == 'create') {
+  name: vnetName
   location: location
   tags: tags
+  dependsOn: [routeTable]
   properties: {
     addressSpace: {
       addressPrefixes: [
@@ -60,7 +68,7 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
         properties: {
           addressPrefix: workloadPrefix
           routeTable: {
-            id: routeTable.id
+            id: resourceId('Microsoft.Network/routeTables', 'rt-workloads')
           }
         }
       }
@@ -74,7 +82,7 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
   }
 }
 
-resource routerNsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
+resource routerNsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = if (vnetMode == 'create') {
   name: 'nsg-router'
   location: location
   tags: tags
@@ -227,14 +235,18 @@ resource routerNsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
   }
 }
 
-resource routerNic 'Microsoft.Network/networkInterfaces@2024-05-01' = {
+resource routerNic 'Microsoft.Network/networkInterfaces@2024-05-01' = if (vnetMode == 'create') {
   name: 'nic-router01'
   location: location
   tags: tags
+  dependsOn: [
+    vnet
+    routerNsg
+  ]
   properties: {
     enableIPForwarding: true
     networkSecurityGroup: {
-      id: routerNsg.id
+      id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-router')
     }
     ipConfigurations: [
       {
@@ -243,7 +255,7 @@ resource routerNic 'Microsoft.Network/networkInterfaces@2024-05-01' = {
           privateIPAllocationMethod: 'Static'
           privateIPAddress: routerIp
           subnet: {
-            id: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, 'infrastructure')
+            id: resourceId('Microsoft.Network/virtualNetworks/subnets', vnetName, 'infrastructure')
           }
         }
       }
@@ -251,7 +263,7 @@ resource routerNic 'Microsoft.Network/networkInterfaces@2024-05-01' = {
   }
 }
 
-output routerNicId string = routerNic.id
-output managementSubnetId string = resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, 'management')
-output infrastructureSubnetId string = resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, 'infrastructure')
-output bastionSubnetId string = resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, 'AzureBastionSubnet')
+output routerNicId string = resourceId('Microsoft.Network/networkInterfaces', 'nic-router01')
+output managementSubnetId string = resourceId('Microsoft.Network/virtualNetworks/subnets', vnetName, 'management')
+output infrastructureSubnetId string = resourceId('Microsoft.Network/virtualNetworks/subnets', vnetName, 'infrastructure')
+output bastionSubnetId string = resourceId('Microsoft.Network/virtualNetworks/subnets', vnetName, 'AzureBastionSubnet')

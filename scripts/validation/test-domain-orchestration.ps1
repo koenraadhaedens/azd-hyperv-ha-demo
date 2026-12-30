@@ -24,12 +24,20 @@ $global:NestedHvDomainTest = @{
     joined = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false }
     hyperv = @{ HV01 = $false; HV02 = $false }
     pending = @{}
+    imageMode = ''
 }
 
 function azd {
     $global:LASTEXITCODE = 0
     if ($args[0] -eq 'env' -and $args[1] -eq 'get-values') {
-        return @('AZURE_ENV_NAME="mock"', 'ADMIN_PASSWORD="fake-protected-value"')
+        $values = @('AZURE_ENV_NAME="mock"', 'ADMIN_PASSWORD="fake-protected-value"')
+        if ($global:NestedHvDomainTest.imageMode -in @('partial', 'no-opt-in')) {
+            $values += 'NESTED_LINUX_IMAGE_URI="https://example.test/image.tar.xz"'
+        }
+        if ($global:NestedHvDomainTest.imageMode -eq 'no-opt-in') {
+            $values += 'NESTED_LINUX_IMAGE_SHA512="fake-digest"'
+        }
+        return $values
     }
     if ($args[0] -eq 'env' -and $args[1] -eq 'get-value') {
         switch ($args[2]) {
@@ -41,6 +49,12 @@ function azd {
         }
     }
     throw 'Unexpected azd command.'
+}
+function Get-Content {
+    param([string] $LiteralPath, [switch] $Raw)
+    $content = Microsoft.PowerShell.Management\Get-Content -LiteralPath $LiteralPath -Raw:$Raw
+    if ($Raw -and $LiteralPath -like '*.sh') { return $content.Replace("`r`n", "`n").Replace("`n", "`r`n") }
+    return $content
 }
 function az {
     $global:LASTEXITCODE = 0
@@ -94,6 +108,9 @@ function Invoke-WebRequest {
     if ($Method -eq 'Put') {
         $request = $Body | ConvertFrom-Json
         $source = $request.properties.source.script
+        if ($vm -eq 'ROUTER01' -and $source.Contains("`r")) {
+            throw 'Router scripts must use Linux line endings.'
+        }
         if ($source -match 'fake-protected-value') { throw 'The password was embedded in guest script text.' }
         if ($source -match 'NESTED_HV_FOREST_REBOOT') {
             if (@($request.properties.protectedParameters | Where-Object {
@@ -219,6 +236,19 @@ try {
         $global:NestedHvDomainTest.restarts[0] -ne 'HV02') {
         throw 'A rerun did not resume the VM that still needed a DNS refresh.'
     }
+    foreach ($case in @(
+        @{ Mode = 'partial'; Error = '*Set both NESTED_LINUX_IMAGE_URI*' },
+        @{ Mode = 'no-opt-in'; Error = '*VXLAN_ALLOW_WILDCARD_EXTERNAL*' }
+    )) {
+        $global:NestedHvDomainTest.imageMode = $case.Mode
+        try {
+            & $orchestrator -AgentTimeoutSeconds 60 -DomainTimeoutSeconds 60 | Out-Null
+            throw 'Invalid overlay configuration was accepted.'
+        } catch {
+            if ($_.Exception.Message -notlike $case.Error) { throw }
+        }
+    }
+    $global:NestedHvDomainTest.imageMode = ''
     $previousHypervCalls = $global:NestedHvDomainTest.hypervCalls
     $global:NestedHvDomainTest.failJoin = $true
     try {
@@ -243,7 +273,7 @@ try {
     if ($global:NestedHvDomainTest.dnsUpdated) { throw 'VNet DNS changed after the forest command failed.' }
     Write-Output 'Domain and Hyper-V ordering, protected secrets, resume and failure tests passed (mocked Azure).'
 } finally {
-    Remove-Item Function:\az, Function:\azd, Function:\Invoke-WebRequest, Function:\Start-Sleep
+    Remove-Item Function:\az, Function:\azd, Function:\Get-Content, Function:\Invoke-WebRequest, Function:\Start-Sleep
     Remove-Variable -Name NestedHvDomainTest -Scope Global
     $env:AZURE_ENV_NAME = $previousEnvironment
 }

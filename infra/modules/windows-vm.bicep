@@ -130,33 +130,13 @@ resource nsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
   }
 }
 
-resource vxlanUdp 'Microsoft.Network/networkSecurityGroups/securityRules@2024-05-01' = if (!empty(vxlanPeerIps)) {
-  parent: nsg
-  name: 'vxlan-udp'
-  properties: {
-    priority: 105
-    direction: 'Inbound'
-    access: 'Allow'
-    protocol: 'Udp'
-    sourceAddressPrefixes: vxlanPeerIps
-    sourcePortRange: '*'
-    destinationAddressPrefix: privateIp
-    destinationPortRange: string(vxlanPort)
-  }
-}
-
-resource denyOtherVxlanUdp 'Microsoft.Network/networkSecurityGroups/securityRules@2024-05-01' = if (!empty(vxlanPeerIps)) {
-  parent: nsg
-  name: 'deny-other-vxlan-udp'
-  properties: {
-    priority: 106
-    direction: 'Inbound'
-    access: 'Deny'
-    protocol: 'Udp'
-    sourceAddressPrefix: '*'
-    sourcePortRange: '*'
-    destinationAddressPrefix: privateIp
-    destinationPortRange: string(vxlanPort)
+module vxlanRules './vxlan-rules.bicep' = if (!empty(vxlanPeerIps)) {
+  name: 'vxlan-rules-${name}'
+  params: {
+    nsgName: nsg.name
+    privateIp: privateIp
+    peerIps: vxlanPeerIps
+    vxlanPort: vxlanPort
   }
 }
 

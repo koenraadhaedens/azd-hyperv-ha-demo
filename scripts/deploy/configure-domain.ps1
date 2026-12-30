@@ -30,6 +30,28 @@ $settingNames = @(& azd env get-values --environment $environment | ForEach-Obje
     if ($_ -match '^([A-Z_][A-Z0-9_]*)=') { $Matches[1] }
 })
 if ($LASTEXITCODE -ne 0) { throw 'Unable to read azd environment settings.' }
+$imageSettings = @('NESTED_LINUX_IMAGE_URI', 'NESTED_LINUX_IMAGE_SHA512')
+$presentImageSettings = @($imageSettings | Where-Object { $_ -in $settingNames })
+if ($presentImageSettings.Count -eq 1) {
+    throw 'Set both NESTED_LINUX_IMAGE_URI and NESTED_LINUX_IMAGE_SHA512 to enable the overlay proof.'
+}
+if ($presentImageSettings.Count -eq 2) {
+    if ('VXLAN_ALLOW_WILDCARD_EXTERNAL' -notin $settingNames -or
+        (Get-AzdSetting -Name 'VXLAN_ALLOW_WILDCARD_EXTERNAL') -cne 'true') {
+        throw 'Set VXLAN_ALLOW_WILDCARD_EXTERNAL to true only after reviewing the wildcard WinNAT risk.'
+    }
+    $overlayImageUri = Get-AzdSetting -Name 'NESTED_LINUX_IMAGE_URI'
+    $overlayImageSha512 = Get-AzdSetting -Name 'NESTED_LINUX_IMAGE_SHA512'
+    $overlayImageFormat = if ('NESTED_LINUX_IMAGE_FORMAT' -in $settingNames) {
+        Get-AzdSetting -Name 'NESTED_LINUX_IMAGE_FORMAT'
+    } else { 'tar.xz' }
+    $parsedImageUri = $null
+    if (-not [uri]::TryCreate($overlayImageUri, [UriKind]::Absolute, [ref] $parsedImageUri) -or
+        $parsedImageUri.Scheme -ne 'https' -or $parsedImageUri.UserInfo -or $parsedImageUri.Fragment -or
+        $overlayImageSha512 -notmatch '^[a-fA-F0-9]{128}$' -or $overlayImageFormat -notin @('raw', 'tar.xz')) {
+        throw 'The overlay image URI, SHA-512 digest or format is invalid.'
+    }
+}
 if ('DOMAIN_NAME' -in $settingNames) { $DomainName = Get-AzdSetting -Name 'DOMAIN_NAME' }
 if ('DOMAIN_NETBIOS' -in $settingNames) { $NetbiosName = Get-AzdSetting -Name 'DOMAIN_NETBIOS' }
 if ($DomainName -notmatch '^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$' -or
@@ -154,7 +176,7 @@ $servers = @($vnet.dhcpOptions.dnsServers | Where-Object { $_ })
 if ($servers.Count -ne 1 -or $servers[0] -ne $dcIp) { throw 'VNet DNS verification failed.' }
 
 Wait-VmAgent -VmName 'ROUTER01'
-$routerSetup = Get-Content -LiteralPath (Join-Path $domainScripts 'configure-router-dns.sh') -Raw
+$routerSetup = (Get-Content -LiteralPath (Join-Path $domainScripts 'configure-router-dns.sh') -Raw).Replace("`r`n", "`n")
 $output = Invoke-Guest -VmName 'ROUTER01' -Script $routerSetup -Parameters @{ DomainName = $DomainName; DcIp = $dcIp }
 if (-not (Test-Marker -Output $output -Marker 'NESTED_HV_ROUTER_DNS_CONFIGURED')) {
     throw 'Router DNS configuration did not complete.'
@@ -163,6 +185,7 @@ foreach ($vm in @('HV01', 'HV02', 'STORAGE01', 'ROUTER01')) {
     Write-Output "Checking DNS on $vm."
     $scriptName = if ($vm -eq 'ROUTER01') { 'check-router-dns.sh' } else { 'check-member-dns.ps1' }
     $script = Get-Content -LiteralPath (Join-Path $domainScripts $scriptName) -Raw
+    if ($vm -eq 'ROUTER01') { $script = $script.Replace("`r`n", "`n") }
     Wait-VmAgent -VmName $vm
     $output = Invoke-Guest -VmName $vm -Script $script -Parameters @{ DomainName = $DomainName; DcIp = $dcIp }
     if (Test-Marker -Output $output -Marker 'NESTED_HV_MEMBER_DNS_REBOOT') {
@@ -225,5 +248,11 @@ foreach ($vm in @('HV01', 'HV02')) {
         Invoke-LabVmRestart -VmName $vm
     }
     if (-not $ready) { throw "Hyper-V on $vm did not become ready after repeated restarts." }
+}
+if ($presentImageSettings.Count -eq 2) {
+    & (Join-Path $PSScriptRoot 'configure-overlay.ps1') `
+        -SubscriptionId $subscription -ResourceGroup $resourceGroup -Location $location `
+        -ImageUri $overlayImageUri -ImageSha512 $overlayImageSha512 `
+        -ImageFormat $overlayImageFormat -AllowWildcardExternal
 }
 throw "Domain joins and Hyper-V installation completed, but the remaining cluster lab is not automated. See docs/deployment.md."
