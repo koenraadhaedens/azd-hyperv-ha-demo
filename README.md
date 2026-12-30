@@ -46,9 +46,12 @@ each host-local Linux endpoint are independent single points of failure.
 
 ## Team quick start
 
-After signing in with `az login` and `azd auth login`, run in a fresh checkout:
+After signing in with `az login` and `azd auth login`, clone the repository
+and deploy:
 
 ```powershell
+git clone https://github.com/koenraadhaedens/azd-hyperv-ha-demo
+cd azd-hyperv-ha-demo
 azd up
 ```
 
