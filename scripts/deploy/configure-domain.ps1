@@ -94,45 +94,7 @@ $resourceGroup = "rg-$environment"
 $managedCommand = Join-Path $PSScriptRoot 'invoke-managed-command.ps1'
 $domainScripts = Join-Path $PSScriptRoot '..\domain'
 
-function Invoke-AzJson {
-    param([string[]] $Arguments)
-    $result = & az @Arguments --subscription $subscription --output json
-    if ($LASTEXITCODE -ne 0) { throw "Azure CLI failed while configuring $resourceGroup." }
-    return ($result | ConvertFrom-Json)
-}
-function Wait-VmAgent {
-    param([string] $VmName)
-    $deadline = [DateTime]::UtcNow.AddSeconds($AgentTimeoutSeconds)
-    do {
-        $view = Invoke-AzJson -Arguments @('vm', 'get-instance-view', '--resource-group', $resourceGroup, '--name', $VmName)
-        if (@($view.instanceView.vmAgent.statuses | Where-Object code -eq 'ProvisioningState/succeeded').Count) { return }
-        Start-Sleep -Seconds 15
-    } while ([DateTime]::UtcNow -lt $deadline)
-    throw "Azure VM agent on $VmName did not become ready within $AgentTimeoutSeconds seconds."
-}
-function Invoke-LabVmRestart {
-    param([string] $VmName)
-    Write-Output "Restarting $VmName."
-    & az vm restart --subscription $subscription --resource-group $resourceGroup --name $VmName --output none
-    if ($LASTEXITCODE -ne 0) { throw "Azure failed to restart $VmName." }
-    Wait-VmAgent -VmName $VmName
-}
-function Invoke-Guest {
-    param(
-        [string] $VmName,
-        [string] $Script,
-        [hashtable] $Parameters = @{},
-        [hashtable] $ProtectedParameters = @{},
-        [int] $TimeoutSeconds = 600
-    )
-    & $managedCommand -SubscriptionId $subscription -ResourceGroup $resourceGroup -Location $location `
-        -VmName $VmName -Script $Script -Parameters $Parameters -ProtectedParameters $ProtectedParameters `
-        -TimeoutSeconds $TimeoutSeconds
-}
-function Test-Marker {
-    param([string] $Output, [string] $Marker)
-    return $Marker -cin @($Output -split '\r?\n')
-}
+. (Join-Path $PSScriptRoot 'domain-vm-helpers.ps1')
 
 $dcNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-DC01')
 $routerNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-router01')
@@ -209,26 +171,33 @@ $output = Invoke-Guest -VmName 'ROUTER01' -Script $routerSetup -Parameters @{ Do
 if (-not (Test-Marker -Output $output -Marker 'NESTED_HV_ROUTER_DNS_CONFIGURED')) {
     throw 'Router DNS configuration did not complete.'
 }
-foreach ($vm in @('HV01', 'HV02', 'STORAGE01', 'ROUTER01')) {
-    Write-Output "Checking DNS on $vm."
-    $scriptName = if ($vm -eq 'ROUTER01') { 'check-router-dns.sh' } else { 'check-member-dns.ps1' }
-    $script = Get-Content -LiteralPath (Join-Path $domainScripts $scriptName) -Raw
-    if ($vm -eq 'ROUTER01') { $script = $script.Replace("`r`n", "`n") }
-    Wait-VmAgent -VmName $vm
-    $output = Invoke-Guest -VmName $vm -Script $script -Parameters @{ DomainName = $DomainName; DcIp = $dcIp }
-    if (Test-Marker -Output $output -Marker 'NESTED_HV_MEMBER_DNS_REBOOT') {
-        Invoke-LabVmRestart -VmName $vm
-        $output = Invoke-Guest -VmName $vm -Script $script -Parameters @{ DomainName = $DomainName; DcIp = $dcIp }
-    }
-    if (-not (Test-Marker -Output $output -Marker 'NESTED_HV_MEMBER_DNS_READY')) {
-        throw "DNS verification failed on $vm; inspect its DNS client configuration."
-    }
+Write-Output 'Checking DNS on ROUTER01.'
+$script = (Get-Content -LiteralPath (Join-Path $domainScripts 'check-router-dns.sh') -Raw).Replace("`r`n", "`n")
+Wait-VmAgent -VmName 'ROUTER01'
+$output = Invoke-Guest -VmName 'ROUTER01' -Script $script -Parameters @{ DomainName = $DomainName; DcIp = $dcIp }
+if (Test-Marker -Output $output -Marker 'NESTED_HV_MEMBER_DNS_REBOOT') {
+    Invoke-LabVmRestart -VmName 'ROUTER01'
+    $output = Invoke-Guest -VmName 'ROUTER01' -Script $script -Parameters @{ DomainName = $DomainName; DcIp = $dcIp }
+}
+if (-not (Test-Marker -Output $output -Marker 'NESTED_HV_MEMBER_DNS_READY')) {
+    throw 'DNS verification failed on ROUTER01; inspect its DNS client configuration.'
 }
 
+$memberDnsSource = Get-Content -LiteralPath (Join-Path $domainScripts 'check-member-dns.ps1') -Raw
 $joinSource = Get-Content -LiteralPath (Join-Path $domainScripts 'join-domain.ps1') -Raw
 $joinScript = @'
 param([string]$DomainName,[string]$DcIp,[string]$JoinUser,[string]$JoinPassword)
 $ErrorActionPreference = 'Stop'
+$dnsResult = & {
+'@ + "`n" + $memberDnsSource + "`n" + @'
+} -DomainName $DomainName -DcIp $DcIp
+if ($dnsResult -ccontains 'NESTED_HV_MEMBER_DNS_REBOOT') {
+    Write-Output 'NESTED_HV_MEMBER_DNS_REBOOT'
+    return
+}
+if ($dnsResult -cnotcontains 'NESTED_HV_MEMBER_DNS_READY') {
+    throw 'Member DNS verification returned an unexpected result.'
+}
 $securePassword = ConvertTo-SecureString -String $JoinPassword -AsPlainText -Force
 $JoinPassword = $null
 $credential = [pscredential]::new($JoinUser, $securePassword)
@@ -238,27 +207,36 @@ $credential = [pscredential]::new($JoinUser, $securePassword)
 '@
 $joinUser = '{0}\{1}' -f $NetbiosName, (Get-LabJoinUser)
 $joinPassword = Get-AzdParameter -Name 'ADMIN_PASSWORD' -ParameterName 'adminPassword'
+$jobs = @()
 try {
     foreach ($vm in @('HV01', 'HV02', 'STORAGE01')) {
-        Write-Output "Joining $vm to $DomainName."
-        $joined = $false
-        for ($attempt = 0; $attempt -lt 6; $attempt++) {
-            Wait-VmAgent -VmName $vm
-            $output = Invoke-Guest -VmName $vm -Script $joinScript `
-                -Parameters @{ DomainName = $DomainName; DcIp = $dcIp; JoinUser = $joinUser } `
-                -ProtectedParameters @{ JoinPassword = $joinPassword } -TimeoutSeconds 900
-            if (Test-Marker -Output $output -Marker 'NESTED_HV_DOMAIN_READY') { $joined = $true; break }
-            if (Test-Marker -Output $output -Marker 'NESTED_HV_DOMAIN_REBOOT') {
-                Invoke-LabVmRestart -VmName $vm
-            } elseif (Test-Marker -Output $output -Marker 'NESTED_HV_DOMAIN_NOT_READY') {
-                Start-Sleep -Seconds 15
-            } else {
-                throw "Domain join on $vm returned an unexpected result."
-            }
+        $arguments = @{
+            VmName = $vm; Subscription = $subscription; ResourceGroup = $resourceGroup; Location = $location
+            DomainName = $DomainName; DcIp = $dcIp; JoinUser = $joinUser; JoinPassword = $joinPassword
+            JoinScript = $joinScript; AgentTimeoutSeconds = $AgentTimeoutSeconds
         }
-        if (-not $joined) { throw "Domain join or secure channel on $vm did not become ready." }
+        $job = Start-Job -ScriptBlock {
+            param($Worker, $Arguments)
+            & $Worker @Arguments
+        } -ArgumentList (Join-Path $PSScriptRoot 'join-domain-member.ps1'), $arguments
+        $jobs += @{ VmName = $vm; Job = $job }
     }
+    $jobs.Job | Wait-Job | Out-Null
+    $failures = @()
+    foreach ($entry in $jobs) {
+        try {
+            Receive-Job -Job $entry.Job -ErrorAction Stop
+            if ($entry.Job.State -ne 'Completed') { throw "Worker ended in state $($entry.Job.State)." }
+        }
+        catch { $failures += "$($entry.VmName): $($_.Exception.Message)" }
+    }
+    if ($failures.Count) { throw "Domain joins failed: $($failures -join '; ')" }
 } finally {
+    if ($jobs.Count) {
+        $jobs.Job | Wait-Job | Out-Null
+        $jobs.Job | Remove-Job
+    }
+    $arguments = $null
     $joinPassword = $null
 }
 

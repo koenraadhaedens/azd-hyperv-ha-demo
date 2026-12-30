@@ -17,6 +17,12 @@ $global:NestedHvDomainTest = @{
     dcReadyChecks = 0
     failForest = $false
     failJoin = $false
+    failSecure = $false
+    secureDelays = @{ HV01 = 0; HV02 = 1; STORAGE01 = 0 }
+    stuckDns = $false
+    jobs = [System.Collections.Generic.List[object]]::new()
+    realJobs = $false
+    barrier = ''
     hypervCalls = 0
     transientUsed = $false
     runs = @{}
@@ -24,6 +30,7 @@ $global:NestedHvDomainTest = @{
     members = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false; ROUTER01 = $false }
     memberDnsChecked = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false; ROUTER01 = $false }
     joined = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false }
+    joinReady = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false }
     hyperv = @{ HV01 = $false; HV02 = $false }
     pending = @{}
     imageMode = ''
@@ -33,6 +40,7 @@ $global:NestedHvDomainTest = @{
     legacyConfigUser = ''
     legacyConfigFailure = $false
     expectedJoinUser = 'CONTOSO\adminuser'
+    joinScript = ''
 }
 
 function azd {
@@ -164,10 +172,15 @@ function Invoke-WebRequest {
             $kind = 'router-config'
         }
         elseif ($source -match 'NESTED_HV_DOMAIN_REBOOT') {
+            $global:NestedHvDomainTest.joinScript = $source
             $tokens = $null
             $parseErrors = $null
             [void][System.Management.Automation.Language.Parser]::ParseInput($source, [ref] $tokens, [ref] $parseErrors)
             if (@($parseErrors).Count) { throw 'Generated domain join wrapper does not parse.' }
+            if ($source -notmatch 'NESTED_HV_MEMBER_DNS_READY' -or
+                $source.IndexOf('NESTED_HV_MEMBER_DNS_READY') -gt $source.IndexOf('NESTED_HV_DOMAIN_REBOOT')) {
+                throw 'Member DNS must be checked inside the domain join command.'
+            }
             if (@($request.properties.protectedParameters | Where-Object {
                 $_.name -eq 'JoinPassword' -and $_.value -eq 'fake-protected-value'
             }).Count -ne 1 -or @($request.properties.parameters | Where-Object name -eq 'JoinPassword').Count -or
@@ -210,6 +223,7 @@ function Invoke-WebRequest {
         'dc-dns' { $global:NestedHvDomainTest.dnsConfigured = $true; 'NESTED_HV_DC_DNS_CONFIGURED' }
         'router-config' { 'NESTED_HV_ROUTER_DNS_CONFIGURED' }
         'member-dns' {
+            if ($entry.vm -ne 'ROUTER01') { throw 'Windows member DNS must not use a separate Run Command.' }
             $global:NestedHvDomainTest.memberDnsChecked[$entry.vm] = $true
             if ($global:NestedHvDomainTest.members[$entry.vm]) { 'NESTED_HV_MEMBER_DNS_READY' }
             else { 'NESTED_HV_MEMBER_DNS_REBOOT' }
@@ -218,10 +232,22 @@ function Invoke-WebRequest {
             if ($global:NestedHvDomainTest.failJoin) { $failed = $true; break }
             if (-not $global:NestedHvDomainTest.dnsUpdated -or -not $global:NestedHvDomainTest.dnsConfigured -or
                 $global:NestedHvDomainTest.dcReadyChecks -lt 2 -or
-                @($global:NestedHvDomainTest.memberDnsChecked.Values | Where-Object { -not $_ }).Count) {
-                throw 'Domain join started before DC and member DNS readiness checks.'
+                -not $global:NestedHvDomainTest.memberDnsChecked.ROUTER01) {
+                throw 'Domain join started before DC and router DNS readiness checks.'
             }
-            if ($global:NestedHvDomainTest.joined[$entry.vm]) { 'NESTED_HV_DOMAIN_READY' }
+            $global:NestedHvDomainTest.memberDnsChecked[$entry.vm] = $true
+            if (-not $global:NestedHvDomainTest.members[$entry.vm] -or $global:NestedHvDomainTest.stuckDns) {
+                'NESTED_HV_MEMBER_DNS_REBOOT'
+            }
+            elseif ($global:NestedHvDomainTest.joined[$entry.vm]) {
+                if ($global:NestedHvDomainTest.failSecure -or $global:NestedHvDomainTest.secureDelays[$entry.vm] -gt 0) {
+                    $global:NestedHvDomainTest.secureDelays[$entry.vm]--
+                    'NESTED_HV_DOMAIN_NOT_READY'
+                } else {
+                    $global:NestedHvDomainTest.joinReady[$entry.vm] = $true
+                    'NESTED_HV_DOMAIN_READY'
+                }
+            }
             else {
                 $global:NestedHvDomainTest.pending[$entry.vm] = 'join'
                 'NESTED_HV_DOMAIN_REBOOT'
@@ -229,8 +255,8 @@ function Invoke-WebRequest {
         }
         'hyperv' {
             $global:NestedHvDomainTest.hypervCalls++
-            if (@($global:NestedHvDomainTest.joined.Values | Where-Object { -not $_ }).Count) {
-                throw 'Hyper-V installation started before all Windows members joined.'
+            if (@($global:NestedHvDomainTest.joinReady.Values | Where-Object { -not $_ }).Count) {
+                throw 'Hyper-V installation started before all Windows secure channels were ready.'
             }
             if ($global:NestedHvDomainTest.hyperv[$entry.vm]) { 'NESTED_HV_HYPERV_READY' }
             else {
@@ -246,6 +272,82 @@ function Invoke-WebRequest {
     [pscustomobject]@{ StatusCode = 200; Content = $content }
 }
 function Start-Sleep { param($Seconds) }
+function Start-Job {
+    param($ScriptBlock, $ArgumentList)
+    if ($global:NestedHvDomainTest.realJobs) {
+        $job = Microsoft.PowerShell.Core\Start-Job -ArgumentList $ArgumentList[0], $ArgumentList[1], $global:NestedHvDomainTest.barrier -ScriptBlock {
+            param($Worker, $Arguments, $Barrier)
+            $global:mockJoined = $false
+            function az {
+                $global:LASTEXITCODE = 0
+                if ($args[0] -eq 'account') { return 'fake-token' }
+                if ($args[0] -eq 'vm' -and $args[1] -eq 'restart') { $global:mockJoined = $true; return }
+                if ($args[0] -eq 'vm' -and $args[1] -eq 'get-instance-view') {
+                    return '{"instanceView":{"vmAgent":{"statuses":[{"code":"ProvisioningState/succeeded"}]}}}'
+                }
+                throw 'Unexpected Azure command in parallel worker.'
+            }
+            function Start-Sleep { param($Seconds) }
+            function Invoke-WebRequest {
+                param($Method, $Uri, $Headers, $ContentType, $Body, [switch] $SkipHttpErrorCheck, $TimeoutSec)
+                if ($Method -eq 'Put') {
+                    if ($Uri -notmatch '/virtualMachines/([^/]+)/') { throw 'Unexpected worker URI.' }
+                    $marker = Join-Path $Barrier ($Matches[1] + '.ready')
+                    Set-Content -LiteralPath $marker -Value 'started'
+                    $deadline = [datetime]::UtcNow.AddSeconds(30)
+                    while (@(Get-ChildItem -LiteralPath $Barrier -Filter '*.ready').Count -lt 3) {
+                        if ([datetime]::UtcNow -gt $deadline) { throw 'Domain workers did not overlap.' }
+                        Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds 100
+                    }
+                    return [pscustomobject]@{ StatusCode = 201; Content = '{}' }
+                }
+                if ($Method -eq 'Delete') { return [pscustomobject]@{ StatusCode = 204; Content = '' } }
+                $output = if ($global:mockJoined) { 'NESTED_HV_DOMAIN_READY' } else { 'NESTED_HV_DOMAIN_REBOOT' }
+                $content = @{ properties = @{ provisioningState = 'Succeeded'; instanceView = @{
+                    executionState = 'Succeeded'; exitCode = 0; output = $output; error = ''
+                } } } | ConvertTo-Json -Depth 6 -Compress
+                return [pscustomobject]@{ StatusCode = 200; Content = $content }
+            }
+            & $Worker @Arguments
+        }
+        $global:NestedHvDomainTest.jobs.Add($job)
+        return $job
+    }
+    $job = [pscustomobject]@{ ScriptBlock = $ScriptBlock; Arguments = $ArgumentList; State = 'Completed' }
+    $global:NestedHvDomainTest.jobs.Add($job)
+    return $job
+}
+function Wait-Job {
+    [CmdletBinding()]
+    param([Parameter(ValueFromPipeline)] $Job)
+    process {
+        if ($global:NestedHvDomainTest.realJobs) { Microsoft.PowerShell.Core\Wait-Job -Job $Job }
+        else { $Job }
+    }
+}
+function Receive-Job {
+    [CmdletBinding()]
+    param($Job)
+    if ($global:NestedHvDomainTest.jobs.Count -ne 3) {
+        throw 'All domain workers must start before any worker is received.'
+    }
+    if ($global:NestedHvDomainTest.realJobs) {
+        $output = Microsoft.PowerShell.Core\Receive-Job -Job $Job -ErrorAction Stop
+        $vm = ($output | Where-Object { $_ -like 'Joining *' } | Select-Object -First 1).Split(' ')[1]
+        $global:NestedHvDomainTest.joinReady[$vm] = $true
+        return $output
+    }
+    $jobArguments = $Job.Arguments
+    & $Job.ScriptBlock @jobArguments
+}
+function Remove-Job {
+    [CmdletBinding()]
+    param([Parameter(ValueFromPipeline)] $Job)
+    process {
+        if ($global:NestedHvDomainTest.realJobs) { Microsoft.PowerShell.Core\Remove-Job -Job $Job }
+    }
+    end { $global:NestedHvDomainTest.jobs.Clear() }
+}
 
 function Invoke-TestOrchestrator {
     & $orchestrator -AgentTimeoutSeconds 60 -DomainTimeoutSeconds 60 | Out-Null
@@ -265,6 +367,51 @@ try {
         @($global:NestedHvDomainTest.hyperv.Values | Where-Object { -not $_ }).Count) {
         throw 'Preconfigured VNet DNS must retain readiness checks without DNS updates or DNS refresh restarts.'
     }
+    & {
+        function Get-NetRoute { [pscustomobject]@{ RouteMetric = 1; InterfaceMetric = 1; InterfaceIndex = 2 } }
+        function Get-DnsClientServerAddress { [pscustomobject]@{ ServerAddresses = @($script:dnsServer) } }
+        function Resolve-DnsName {
+            if ($script:failResolve) { throw 'DNS lookup failed.' }
+            return 'srv'
+        }
+        $barrier = Join-Path ([System.IO.Path]::GetTempPath()) ("nested-hv-domain-test-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $barrier | Out-Null
+        try {
+            $global:NestedHvDomainTest.barrier = $barrier
+            $global:NestedHvDomainTest.realJobs = $true
+            foreach ($vm in @('HV01', 'HV02', 'STORAGE01')) { $global:NestedHvDomainTest.joinReady[$vm] = $false }
+            Invoke-TestOrchestrator
+            if (@(Get-ChildItem -LiteralPath $barrier -Filter '*.ready').Count -ne 3 -or
+                @($global:NestedHvDomainTest.joinReady.Values | Where-Object { -not $_ }).Count) {
+                throw 'Parallel workers did not all start and complete their secure-channel checks.'
+            }
+        } finally {
+            $global:NestedHvDomainTest.realJobs = $false
+            Remove-Item -LiteralPath $barrier -Recurse -Force
+        }
+        function Get-CimInstance {
+            param($ClassName)
+            if ($ClassName -eq 'Win32_OperatingSystem') { return [pscustomobject]@{ LastBootUpTime = [datetime]::UtcNow } }
+            return [pscustomobject]@{ PartOfDomain = $true; Domain = 'contoso.local' }
+        }
+        function Test-Path { return $false }
+        function Test-ComputerSecureChannel { return $true }
+        $guest = [scriptblock]::Create($global:NestedHvDomainTest.joinScript)
+        $script:dnsServer = '10.10.0.10'
+        $script:failResolve = $false
+        $guestArgs = @{ DomainName = 'contoso.local'; DcIp = '10.10.0.10'; JoinUser = 'CONTOSO\adminuser'; JoinPassword = 'fake-protected-value' }
+        if ((& $guest @guestArgs) -cne 'NESTED_HV_DOMAIN_READY') { throw 'Combined guest command did not verify a ready member.' }
+        $script:dnsServer = '168.63.129.16'
+        if ((& $guest @guestArgs) -cne 'NESTED_HV_MEMBER_DNS_REBOOT') { throw 'Combined guest command did not request a DNS refresh.' }
+        $script:dnsServer = '10.10.0.10'
+        $script:failResolve = $true
+        try {
+            & $guest @guestArgs | Out-Null
+            throw 'A failed member DNS lookup was accepted.'
+        } catch {
+            if ($_.Exception.Message -notlike '*DNS lookup failed*') { throw }
+        }
+    }
     $global:NestedHvDomainTest.dnsUpdated = $false
     $global:NestedHvDomainTest.dnsConfigured = $false
     $global:NestedHvDomainTest.forestReady = $false
@@ -276,6 +423,7 @@ try {
     }
     foreach ($vm in @('HV01', 'HV02', 'STORAGE01')) {
         $global:NestedHvDomainTest.joined[$vm] = $false
+        $global:NestedHvDomainTest.joinReady[$vm] = $false
     }
     $global:NestedHvDomainTest.hyperv.HV01 = $false
     $global:NestedHvDomainTest.hyperv.HV02 = $false
@@ -338,6 +486,28 @@ try {
         throw 'Hyper-V installation continued after a failed domain join.'
     }
     $global:NestedHvDomainTest.failJoin = $false
+    $global:NestedHvDomainTest.failSecure = $true
+    try {
+        & $orchestrator -AgentTimeoutSeconds 60 -DomainTimeoutSeconds 60 | Out-Null
+        throw 'A secure channel that never became ready was accepted.'
+    } catch {
+        if ($_.Exception.Message -notlike '*secure channel*did not become ready*') { throw }
+    }
+    if ($global:NestedHvDomainTest.hypervCalls -ne $previousHypervCalls) {
+        throw 'Hyper-V installation continued without a ready secure channel.'
+    }
+    $global:NestedHvDomainTest.failSecure = $false
+    $global:NestedHvDomainTest.stuckDns = $true
+    try {
+        & $orchestrator -AgentTimeoutSeconds 60 -DomainTimeoutSeconds 60 | Out-Null
+        throw 'A persistent member DNS mismatch was accepted.'
+    } catch {
+        if ($_.Exception.Message -notlike '*DNS verification failed*after a restart*') { throw }
+    }
+    if ($global:NestedHvDomainTest.hypervCalls -ne $previousHypervCalls) {
+        throw 'Hyper-V installation continued after a member DNS failure.'
+    }
+    $global:NestedHvDomainTest.stuckDns = $false
     $global:NestedHvDomainTest.dnsUpdated = $false
     $global:NestedHvDomainTest.dnsConfigured = $false
     $global:NestedHvDomainTest.failForest = $true
@@ -358,7 +528,8 @@ try {
     }
     Write-Output 'Domain and Hyper-V ordering, protected secrets, resume and failure tests passed (mocked Azure).'
 } finally {
-    Remove-Item Function:\az, Function:\azd, Function:\Get-Content, Function:\Invoke-WebRequest, Function:\Start-Sleep
+    Remove-Item Function:\az, Function:\azd, Function:\Get-Content, Function:\Invoke-WebRequest, Function:\Start-Sleep,
+        Function:\Start-Job, Function:\Wait-Job, Function:\Receive-Job, Function:\Remove-Job
     Remove-Variable -Name NestedHvDomainTest -Scope Global
     $env:AZURE_ENV_NAME = $previousEnvironment
 }

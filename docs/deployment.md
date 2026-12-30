@@ -107,10 +107,11 @@ the machine. The hook uses the `adminuser` domain account and the same
 protected password for domain joins in new labs. For an existing lab, it
 retains a previously configured Windows administrator name when available;
 existing VM accounts are not renamed. It restarts DC01 as needed, refreshes
-other VMs' DNS when necessary, and restarts
-the Windows members after joining and the hosts after feature installation.
-It checks each member's domain secure channel and each host's features and
-VMMS service.
+other VMs' DNS when necessary, and joins and restarts the Windows members in
+parallel. It waits for every member's domain secure channel before installing
+Hyper-V, and restarts the hosts after feature installation. It also checks each
+host's features and VMMS service. This parallel workflow has not yet been
+timed or validated end to end on Azure.
 
 ## Optional automated overlay proof
 
@@ -196,13 +197,14 @@ orchestrate reboots or the lab deployment.
 New VNets use the configured DC01 IP as their DNS server from creation.
 Resolution through DC01 is unavailable until it is promoted and its DNS
 service is ready; validate VM agent and extension startup in your environment.
-The hook still checks DC and member DNS readiness before domain joins. It updates VNet
-DNS after DC readiness if an existing lab has different settings, and restarts
-members only if their DNS configuration needs refreshing. Domain joins and
-Hyper-V installation may require separate restarts. Do not use Azure DNS as
-an alternate AD resolver. The `configure-dns.ps1` helper sets DC01's client
-DNS, AD-integrated zones and Azure DNS forwarder; Windows domain members
-register their own A/PTR records after they join.
+The hook checks DC and router DNS readiness, then checks each Windows member's
+DNS in the same Run Command as its domain join. It updates VNet DNS after DC
+readiness if an existing lab has different settings, and restarts members if
+their DNS configuration needs refreshing before retrying the join. Domain joins
+and Hyper-V installation may require separate restarts. Do not use Azure DNS
+as an alternate AD resolver. The `configure-dns.ps1` helper sets DC01's client
+DNS, AD-integrated zones and Azure DNS forwarder; Windows domain members register
+their own A/PTR records after they join.
 
 ## Manual components (not a complete deployment)
 
