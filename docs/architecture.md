@@ -1,15 +1,13 @@
-# Architecture decisions and gates
+# Lab architecture
 
-## Status
+## Deployment scope
 
-The template models all five requested VMs, but the complete deployment is
-not wired together. The post-provision hook configures AD DS, DNS, domain
-membership and Hyper-V features but does not configure the cluster. Domain
-membership and host feature checks passed on an existing Azure deployment;
-the cluster has not been functionally validated.
-The [reference project](https://github.com/koenraadhaedens/azd-nestedhv-dc-rtr)
-uses subscription-scoped Bicep, per-environment resource groups and
-platform-specific azd hooks; those conventions inform this template.
+Each team receives five Azure VMs in a separate resource group and VNet. The
+post-provision hook configures AD DS, DNS, domain membership and Hyper-V.
+Shared storage and the failover cluster are exercises. Overlay configuration
+is optional and requires separate setup and verification.
+
+The following diagram shows the intended optional overlay:
 
 ```text
 Azure workload -- UDR 172.20.10.0/24 --> ROUTER01 (Linux VXLAN gateway)
@@ -31,7 +29,7 @@ host WinNAT with a static UDP mapping. It translates **only the encapsulated
 VXLAN endpoint traffic**, never overlay guest addresses. Overlay frames
 remain inside an internal switch; MAC spoofing is enabled only on the Linux
 endpoint's internal-switch adapter, not on an Azure NIC. The approach is
-experimental and untested: inbound mapping, source translation, FDB learning,
+experimental and not validated end to end: inbound mapping, source translation, FDB learning,
 MTU, IP retention and Azure routing must all pass live tests. See
 [networking](networking.md). A Linux gateway and a local endpoint per host are
 single points of failure, not HA networking.
@@ -40,7 +38,7 @@ The workload subnet alone has the overlay UDR. The template includes Basic
 Azure Bastion in `AzureBastionSubnet` (`10.10.3.0/26`), with a Standard static
 public IP for browser-based access. VM NICs have no public IPs. Windows NIC
 NSGs allow Bastion RDP on TCP 3389, and the router NSG allows Bastion SSH on
-TCP 22. This path has not yet been deployed or tested end to end.
+TCP 22. Verify access before the event.
 
 The router NIC has Azure IP
 forwarding and an NSG restricted to known underlay peers, workload/overlay
@@ -71,4 +69,3 @@ cluster's AD computer object must be verified in the target environment.
    guest networking and planned/unplanned behavior.
 
 AD/DNS, storage target and gateway are each a single point of failure.
-No gate has been demonstrated here.

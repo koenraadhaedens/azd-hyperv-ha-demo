@@ -1,26 +1,19 @@
 # Experimental nested Hyper-V HA lab
 
-**Experimental; a fresh team deployment has not been tested end to end.**
-`azd up` creates billable Azure resources and attempts AD/DNS, domain joins
-and Hyper-V installation. Storage configuration, Failover Clustering feature
-installation and cluster creation are exercises. The experimental VXLAN
-proof is optional and is not enabled by default. A successful automated stage
-does not establish that the cluster or networking tests passed.
-
-For an existing lab, the template preserves existing VMs, disks, NICs, VNet,
-route table and Bastion rather than redeploying them. An expanded preview
-proposed only four targeted host VXLAN rules; this revised deployment has not
-been run. See [deployment](docs/deployment.md#current-behavior-and-blockers)
-before provisioning.
+Deploy an isolated Azure environment for each team to practise Hyper-V and
+Windows Server Failover Clustering. `azd up` provisions the infrastructure
+and attempts to configure AD DS, DNS, domain membership and Hyper-V. Shared storage,
+Failover Clustering installation and cluster creation are team exercises.
+The experimental VXLAN proof is optional and is not enabled by default.
 
 Microsoft states that [nested virtualization isn't suitable for Windows
 Server Failover Clustering](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/nested-virtualization).
 This is an experimental learning exercise, not a supported production
-architecture. An initial Azure deployment failed after creating five VMs; it
-did not configure the lab. Overlay, storage reservation, cluster and migration
-have not been validated.
+architecture. End-to-end team deployment, optional overlay automation,
+storage reservations, clustering and migration are not validated; trainers
+must verify the required functionality in their own environment.
 
-## What is implemented
+## Lab components
 
 * [Subscription-scoped Bicep](infra/main.bicep) models private DC01, HV01,
   HV02, STORAGE01 and ROUTER01 VMs, a storage data disk, VNet, UDR and NSGs.
@@ -29,27 +22,22 @@ have not been validated.
   The VMs have no public IPs; the Basic Bastion template has a public IP.
 * The template adds Basic Azure Bastion with a dedicated `10.10.3.0/26`
   subnet. Its subnet is allowed to reach Windows VMs on TCP 3389 and the
-  router on TCP 22. Basic Bastion exists in the current lab; connectivity
-  through it has not been tested.
+  router on TCP 22. Verify browser connectivity before the event.
 * HV01 and HV02 use `MicrosoftWindowsServer:WindowsServer:2025-datacenter-core-g2:latest`.
-  This is Server Core, not a vCPU limit. The image was available in East US 2,
-  and both deployed host guests reported Server Core. Verify the SKU in your region with
+  This is Server Core, not a vCPU limit. Verify the SKU in your region with
   `az vm image list --location <region> --publisher MicrosoftWindowsServer --offer WindowsServer --sku 2025-datacenter-core-g2 --all`.
   Availability can vary by subscription and region.
 * [Networking helpers](scripts/networking) set up an experimental WinNAT
   **VXLAN transport only**, Linux endpoint VMs and a Linux VXLAN bridge.
-  Cross-host transport and MAC learning passed in a manual experiment;
-  automated provisioning, guest mobility and native Azure workload routing
-  remain unverified. See [networking](docs/networking.md).
+  Automated provisioning, guest mobility and native Azure workload routing
+  require independent validation. See [networking](docs/networking.md).
 * The post-provision hook attempts to promote DC01 into `contoso.local`,
   configure DNS, join the three Windows members and install Hyper-V on the
-  hosts. The members' secure channels and both
-  hosts' installed features and VMMS services passed checks on an existing
-  deployment. Local nested endpoint and proof guests were started manually.
+  hosts. A successful hook does not validate the optional overlay or cluster.
 * Individual [domain](scripts/domain), [Hyper-V](scripts/hyperv),
   [storage](scripts/storage), [cluster](scripts/cluster),
-  [validation](scripts/validation) and [demo](scripts/demos) scripts cover
-  parts of the intended workflow. Most remain untested on Server 2025.
+  [validation](scripts/validation) and [demo](scripts/demos) scripts
+  support the exercises. Validate the scripts before presenting them.
 
 See [architecture](docs/architecture.md), [networking](docs/networking.md),
 [deployment](docs/deployment.md), [instructor guide](docs/demo-guide.md) and
@@ -86,21 +74,18 @@ NIC ID is an output calculated from the deployed resources, not an input.
 ## Prerequisites
 
 Azure subscription and resource-group deployment permissions; Azure Developer
-CLI, Azure CLI with Bicep, PowerShell 7, DNS and VM provisioning access;
-a licensed, generalized Gen2 Windows guest
-VHDX and a separately prepared Gen2 Linux endpoint VHDX. No VM images are
-included. Never reuse an Azure Marketplace VM VHD without confirming its
-licensing and distribution rights. Server Core is managed remotely using
-PowerShell, Windows Admin Center or RSAT, not a local desktop.
+CLI, Azure CLI with Bicep, PowerShell 7, DNS and VM provisioning access.
+For nested guest and overlay exercises, obtain appropriately licensed,
+generalized Gen2 images; none are included. Never reuse an Azure Marketplace
+VM VHD without confirming its licensing and distribution rights. Server Core
+is managed remotely using PowerShell, Windows Admin Center or RSAT, not a local
+desktop.
 Password-based SSH and a shared administrator password increase risk and are
-intended only for this isolated lab. Use a unique password for each deployment,
-keep SSH reachable only through a private management path, and rotate any
-password previously shared in chat.
+intended only for this isolated lab. Use a unique password for each deployment
+and keep SSH reachable only through a private management path.
 
 The default is two `Standard_D8s_v7` Hyper-V hosts with 8 vCPUs and 32 GiB
-each; DC01, STORAGE01 and ROUTER01 default to `Standard_D2s_v7`. This
-deviates from the originally requested Dsv5 sizes because those sizes and
-`Standard_B2s` were unavailable to the selected subscription in East US 2.
+each; DC01, STORAGE01 and ROUTER01 default to `Standard_D2s_v7`.
 [Dsv7 documentation](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/general-purpose/dsv7-series)
 lists nested virtualization support. Check regional availability, quota,
 capacity and guest memory headroom. Azure controls virtualization exposure;

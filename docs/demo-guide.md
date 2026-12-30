@@ -1,4 +1,4 @@
-# Instructor guide (unvalidated scripts)
+# Instructor demo guide
 
 The deployment does not configure the cluster; do not run these commands
 against production. This guide describes commands for a **separately built

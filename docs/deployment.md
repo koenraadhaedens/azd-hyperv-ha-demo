@@ -1,15 +1,13 @@
 # Deployment, cost, and cleanup
 
-## Current behavior and blockers
+## Deployment workflow
 
 The existing-lab path preserves the resource group, VNet, route table,
 router NSG and NIC, Windows VMs, their NICs and NSGs, ROUTER01 and Bastion.
 It declares only the two targeted VXLAN security rules on each host NSG.
-An expanded Azure what-if for the current lab proposed exactly these four
-rule creations and no other resource changes; the revised template has not
-been deployed. `azd provision --preview` skips preprovision and its short
-output does not necessarily show all nested changes. Review an expanded
-what-if before deployment and do not bypass the preprovision checks.
+`azd provision --preview` skips preprovision and its short output does not
+necessarily show all nested changes. Review an expanded what-if before
+deployment and do not bypass the preprovision checks.
 The internal mode defaults to `unresolved`, which the network module rejects,
 so a missed safety hook cannot silently select resource creation. For a
 standalone preview, first run `.\scripts\deploy\check-existing-vnet.ps1` in
@@ -27,19 +25,14 @@ and reconcile such changes separately.
 hook attempts forest creation, DNS configuration, domain joins for HV01,
 HV02 and STORAGE01, and Hyper-V installation on the hosts. Storage setup,
 Failover Clustering feature installation and cluster creation are exercises.
-On an existing Azure deployment, all three members joined with healthy secure
-channels and both hosts passed feature and VMMS checks. Fresh forest promotion
-and a fresh team deployment have not been independently verified. An opt-in
-overlay orchestration is present, but has only been tested with mocks, not
-deployed. Success means the selected stages completed, not that the optional
-overlay, storage or cluster works.
-`azd deploy` does not run `postprovision` and is not a substitute. The defaults
-use Dsv7 because the originally requested Dsv5 and B2s sizes were unavailable
-to the selected subscription in East US 2. VM availability and capacity can
-change, and Dsv7 pricing can differ.
+An opt-in overlay orchestration is available,
+but has not been validated end to end on Azure. Successful completion means
+the selected stages completed, not that the optional overlay, storage or
+cluster works. Validate the entire workflow before an event. `azd deploy` does
+not run `postprovision` and is not a substitute.
 
-The remaining individual scripts are untested candidates, not a complete
-installation procedure. You need guest images and a tested endpoint underlay.
+The exercise scripts are not a complete automated installation procedure.
+You need guest images and a validated endpoint underlay.
 The scripts do not install WinRM TLS,
 certificates, firewall rules for all OS services, outbound internet or a NAT
 gateway. ROUTER01's NSG allows DNS to DC01 and HTTPS to the Azure Storage
@@ -86,10 +79,9 @@ non-overlapping subnet inside the VNet, at least /26 in size. The VM NSGs
 allow this subnet to reach Windows VMs on TCP 3389 and ROUTER01 on TCP 22.
 The VMs themselves do not receive public IPs.
 
-Basic Bastion exists in the current lab, but connectivity through it has not
-been tested. The tightened Hyper-V VXLAN NSG rules are not yet deployed.
-The existing-lab path does not modify Bastion. The Developer-to-Basic
-upgrade path is unverified; any separately planned change requires reviewing
+Verify Bastion connectivity before the event. The existing-lab path does not
+modify Bastion. The Developer-to-Basic upgrade path is unverified; any
+separately planned change requires reviewing
 Azure's [upgrade guidance](https://learn.microsoft.com/en-us/azure/bastion/upgrade-sku)
 first. An upgrade can interrupt sessions, incurs additional charges, and
 cannot be downgraded without recreating Bastion.
@@ -114,20 +106,19 @@ parameters are passed to the guest process: guest administrators can inspect
 the machine. The hook uses the `adminuser` domain account and the same
 protected password for domain joins in new labs. For an existing lab, it
 retains a previously configured Windows administrator name when available;
-existing VM accounts are not renamed. It
-restarts DC01 as needed, refreshes other VMs' DNS when necessary, and restarts
+existing VM accounts are not renamed. It restarts DC01 as needed, refreshes
+other VMs' DNS when necessary, and restarts
 the Windows members after joining and the hosts after feature installation.
 It checks each member's domain secure channel and each host's features and
 VMMS service.
 
 ## Optional automated overlay proof
 
-The new overlay stage is experimental and has **not** been run end to end on
+The overlay stage is experimental and has **not** been validated end to end on
 Azure. It creates local, non-clustered proof VMs, not CSV-backed cluster
 roles. Before enabling it, inspect [networking](networking.md), especially
-the wildcard WinNAT risk and the current experiment's existing VMs. The stage
-refuses to proceed if another VM uses either proof switch; it will not delete,
-adopt or replace the existing manual experiment.
+the wildcard WinNAT risk. The stage refuses to proceed if another VM uses
+either proof switch; it will not delete, adopt or replace conflicting VMs.
 
 The automation currently supports only the documented default topology and
 UDP 4789/VNI 100. It checks the workload UDR, router IP forwarding and the
@@ -139,18 +130,18 @@ already contain cloud-init, systemd, Python 3, iproute2, iptables, curl and
 ping, and support Hyper-V Secure Boot. The hosts must be able to reach the
 image URL; no implicit subnet outbound access or NAT Gateway is enabled.
 
-Install the local Python dependency from `scripts/networking/requirements.txt`.
-Obtain the image SHA-512 from a trusted independent source. With a
-non-secret HTTPS image URL and after reviewing the wildcard mapping:
+Install the local Python dependency and obtain a suitable image and its
+SHA-512 digest from a trusted source, such as the publisher's checksum list:
 
-One candidate is Debian's
-[12 generic amd64 image](https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-amd64-20261217-2695.tar.xz);
-its [published package manifest](https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-amd64-20261217-2695.json)
-lists the required tools and signed boot packages. Obtain and independently
-verify the matching digest from Debian's
-[SHA-512 list](https://cloud.debian.org/images/cloud/bookworm/20261217-2695/SHA512SUMS).
-A previously downloaded copy matched that published digest. The no-login
-automated proof has not been tested with this image.
+```powershell
+python -m pip install -r .\scripts\networking\requirements.txt
+```
+
+Debian publishes [cloud images and checksum files](https://cloud.debian.org/images/cloud/).
+Check that the chosen image meets the requirements above; automated no-login
+startup has not been validated end to end.
+
+With a non-secret HTTPS image URL and after reviewing the wildcard mapping:
 
 ```powershell
 azd env set NESTED_LINUX_IMAGE_URI "<https-image-url>"
@@ -194,7 +185,7 @@ Run Command stores script and output data on the VM. For a read-only guest
 readiness check, for example:
 
 ```powershell
-.\scripts\deploy\invoke-vm-script.ps1 -SubscriptionId <subscription-id> -ResourceGroup rg-demohvha -VmName HV01 -ScriptPath .\scripts\validation\get-guest-readiness.ps1
+.\scripts\deploy\invoke-vm-script.ps1 -SubscriptionId <subscription-id> -ResourceGroup <team-resource-group> -VmName HV01 -ScriptPath .\scripts\validation\get-guest-readiness.ps1
 ```
 
 Azure may install or update its Run Command extension. The helper does not
@@ -207,8 +198,10 @@ members register their own A/PTR records after they join.
 
 ## Manual components (not a complete deployment)
 
-Use local elevated sessions or properly secured remote PowerShell sessions on
-the indicated servers. Prompts below keep passwords out of command history:
+The scripts are not automatically copied to the VMs. Transfer the required
+scripts through an approved private path, or use a properly secured remote
+PowerShell session that can access them. Run the following in elevated sessions
+on the indicated servers, using the paths where you placed the scripts:
 
 ```powershell
 # Both Server Core hosts, after the automated domain join and Hyper-V install.
@@ -243,7 +236,8 @@ including reservations, and resolve failures. The cluster creation helper
 requires explicit flags `-VerifiedOverlayNetworking` and
 `-ReviewedValidationWithoutFailures`; these are operator attestations, not
 automatic proof. Witness share configuration runs on DC01, witness and CSV
-configuration on a cluster node. These steps and scripts remain untested.
+configuration on a cluster node. Validate these steps and scripts before
+relying on them for an event.
 
 For static validation without deployment:
 
@@ -256,8 +250,7 @@ Choose a subscription and region with sufficient quota. Inspect availability
 and restrictions with `az vm list-skus --location <region> --resource-type
 virtualMachines --all` and quota with `az vm list-usage --location <region>`.
 Confirm the Server Core SKU with the command in the README. These commands do
-not guarantee capacity. The initial availability check used one subscription
-in East US 2; verify your own subscription. Parameterize secrets securely;
+not guarantee capacity. Verify your own subscription. Parameterize secrets securely;
 avoid putting passwords in shell history or committing `.azure`.
 The prompted `adminPassword`, or the optional `ADMIN_PASSWORD` azd environment
 setting, supplies the shared password for the Windows VMs and the router's
@@ -275,8 +268,8 @@ connectivity can incur charges. Use the
 with your region, sizes, OS, disks, running hours and network services. No
 price is assumed. Deallocated VMs stop compute charges, but disks and other
 resources can continue to incur charges. Stop guests before hosts, storage and
-DC; restore infrastructure services before hosts and guests. This sequence
-has not been tested.
+DC; restore infrastructure services before hosts and guests. Validate the
+stop and start procedure before relying on it.
 
 `azd down` deletes resources associated with the selected environment and can
 permanently destroy VM and disk data. Check the subscription, environment,
