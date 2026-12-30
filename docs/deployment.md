@@ -13,10 +13,10 @@ so a missed safety hook cannot silently select resource creation. For a
 standalone preview, first run `.\scripts\deploy\check-existing-vnet.ps1` in
 the selected environment; it verifies ownership and saves the mode locally.
 
-The preprovision hook verifies lab ownership, required VMs, host NIC
-associations and VXLAN rule priority conflicts. It supports the documented
-default host addresses for existing labs and refuses an incomplete existing
-lab rather than silently recreating resources. Consequently, it cannot yet
+The preprovision hooks verify lab ownership, required VMs, host NIC
+associations and VXLAN rule priority conflicts. The checks support the documented
+default host addresses for existing labs and refuse an incomplete existing
+lab rather than silently recreating resources. Consequently, they cannot yet
 resume a partial initial deployment with an existing VNet. Existing-mode
 deployment also does not apply changes to preserved infrastructure; inspect
 and reconcile such changes separately.
@@ -121,6 +121,14 @@ roles. Before enabling it, inspect [networking](networking.md), especially
 the wildcard WinNAT risk. The stage refuses to proceed if another VM uses
 either proof switch; it will not delete, adopt or replace conflicting VMs.
 
+When no image is configured, interactive `azd up` and `azd provision` prompt
+to enable the proof and accept the wildcard mapping. Answering yes selects the
+pinned [Debian 12 generic image](https://cloud.debian.org/images/cloud/bookworm/20260510-2474/)
+and saves its publisher's SHA-512 digest to the selected azd environment.
+The selection persists for later runs. Answering no leaves the proof disabled.
+Without an interactive console or with `AZD_NON_INTERACTIVE=true`, the prompt
+is skipped and the proof is not enabled. Existing image settings are retained.
+
 The automation currently supports only the documented default topology and
 UDP 4789/VNI 100. It checks the workload UDR, router IP forwarding and the
 two host NSG peer rules before changing guest networking. The NSG check is
@@ -131,18 +139,18 @@ already contain cloud-init, systemd, Python 3, iproute2, iptables, curl and
 ping, and support Hyper-V Secure Boot. The hosts must be able to reach the
 image URL; no implicit subnet outbound access or NAT Gateway is enabled.
 
-Install the local Python dependency and obtain a suitable image and its
-SHA-512 digest from a trusted source, such as the publisher's checksum list:
+Install the local Python dependency before opting in:
 
 ```powershell
 python -m pip install -r .\scripts\networking\requirements.txt
 ```
 
-Debian publishes [cloud images and checksum files](https://cloud.debian.org/images/cloud/).
-Check that the chosen image meets the requirements above; automated no-login
-startup has not been validated end to end.
+To use a different image, obtain its SHA-512 digest from a trusted source,
+such as the publisher's checksum list. Check that the chosen image meets the
+requirements above; automated no-login startup has not been validated end to end.
 
-With a non-secret HTTPS image URL and after reviewing the wildcard mapping:
+For a custom image or non-interactive opt-in, set a non-secret HTTPS image URL
+and, after reviewing the wildcard mapping:
 
 ```powershell
 azd env set NESTED_LINUX_IMAGE_URI "<https-image-url>"

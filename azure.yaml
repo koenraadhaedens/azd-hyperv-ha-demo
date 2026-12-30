@@ -4,9 +4,13 @@ infra:
   provider: bicep
 hooks:
   preprovision:
-    shell: pwsh
-    run: ./scripts/deploy/check-existing-vnet.ps1
-    continueOnError: false
+    - shell: pwsh
+      run: ./scripts/deploy/check-existing-vnet.ps1
+      continueOnError: false
+    - shell: pwsh
+      run: ./scripts/deploy/select-overlay.ps1
+      interactive: true
+      continueOnError: false
   postprovision:
     shell: pwsh
     run: ./scripts/deploy/configure-domain.ps1
