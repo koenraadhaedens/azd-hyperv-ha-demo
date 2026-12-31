@@ -291,10 +291,11 @@ $publicIps = @($bastionResources | Where-Object type -eq 'Microsoft.Network/publ
 $bastions = @($bastionResources | Where-Object type -eq 'Microsoft.Network/bastionHosts')
 if ($publicIps.Count -ne 1 -or $publicIps[0].sku.name -ne 'Standard' -or
     $publicIps[0].properties.publicIPAllocationMethod -ne 'Static' -or
-    $bastions.Count -ne 1 -or $bastions[0].sku.name -ne 'Basic' -or
+    $bastions.Count -ne 1 -or $bastions[0].sku.name -ne 'Standard' -or
+    $bastions[0].properties.enableShareableLink -ne $true -or
     $bastions[0].properties.ipConfigurations[0].properties.subnet.id -ne "[parameters('subnetId')]" -or
     $bastions[0].properties.ipConfigurations[0].properties.publicIPAddress.id -notmatch "pip-bastion") {
-    throw 'Basic Bastion must use its dedicated subnet and a Standard static public IP.'
+    throw 'Standard Bastion must enable shareable links and use its dedicated subnet and a Standard static public IP.'
 }
 $ssh = @($nsgs[0].properties.securityRules | Where-Object {
     $_.name -eq 'bastion-ssh' -and $_.properties.direction -eq 'Inbound' -and

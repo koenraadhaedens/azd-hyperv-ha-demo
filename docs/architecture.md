@@ -36,9 +36,10 @@ MTU, IP retention and Azure routing must all pass live tests. See
 [networking](networking.md). A Linux gateway and a local endpoint per host are
 single points of failure, not HA networking.
 
-The workload subnet alone has the overlay UDR. The template includes Basic
-Azure Bastion in `AzureBastionSubnet` (`10.10.3.0/26`), with a Standard static
-public IP for browser-based access. VM NICs have no public IPs. Windows NIC
+The workload subnet alone has the overlay UDR. The template includes Standard
+Azure Bastion with shareable links enabled in `AzureBastionSubnet`
+(`10.10.3.0/26`), with a Standard static public IP for browser-based access.
+Links must be created separately. VM NICs have no public IPs. Windows NIC
 NSGs allow Bastion RDP on TCP 3389, and the router NSG allows Bastion SSH on
 TCP 22. Verify access before the event.
 New infrastructure subnets also receive a Standard NAT Gateway and public IP

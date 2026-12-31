@@ -12,8 +12,8 @@ cluster. Trainers should verify the following limitations before an event:
   learning, routing and IP retention in each deployment. The automated
   overlay has not been validated end to end.
 * Check Server Core image and VM SKU availability in the chosen region.
-  Verify Basic Bastion access; the Developer-to-Basic upgrade path and browser
-  connections have not been validated end to end.
+  Verify Standard Bastion shareable links and browser connections before the
+  event; they have not been validated end to end.
 * The `azd up` iSCSI bootstrap only formats a single non-system disk matching
   STORAGE01's attached data-disk size, and refuses ambiguous or mismatched
   disks. It does not initialize the shared LUN or prove persistent

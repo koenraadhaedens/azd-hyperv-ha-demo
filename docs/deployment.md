@@ -79,26 +79,31 @@ base64 encoding as encryption.
 
 ## Azure Bastion access
 
-The template provisions Basic Bastion as `vnet-lab-bastion` in the dedicated
-`AzureBastionSubnet`, with a Standard static public IP. The default subnet is
+New labs provision Standard Bastion as `vnet-lab-bastion` with shareable links
+enabled in the dedicated `AzureBastionSubnet`, with a Standard static public IP. The default subnet is
 `10.10.3.0/26`; override the Bicep parameter `bastionSubnetPrefix` with a
 non-overlapping subnet inside the VNet, at least /26 in size. The VM NSGs
 allow this subnet to reach Windows VMs on TCP 3389 and ROUTER01 on TCP 22.
 The VMs themselves do not receive public IPs.
 
 Verify Bastion connectivity before the event. The existing-lab path does not
-modify Bastion. The Developer-to-Basic upgrade path is unverified; any
-separately planned change requires reviewing
+modify or upgrade Bastion, so existing labs need a separately planned change.
+Review
 Azure's [upgrade guidance](https://learn.microsoft.com/en-us/azure/bastion/upgrade-sku)
 first. An upgrade can interrupt sessions, incurs additional charges, and
 cannot be downgraded without recreating Bastion.
 
-After deployment, select a VM in the Azure portal, choose **Connect** >
-**Bastion**, and sign in with an authorized VM account. Use RDP for Windows
-or SSH for ROUTER01. Basic uses browser connections and the default ports;
-native clients and custom ports require Standard or higher. RDP and SSH also
-require enabled guest services, appropriate guest firewall rules and account
-permissions.
+After deployment, an administrator creates a link for STORAGE01 under the
+Bastion resource's **Shareable links** page and sets an expiration time. Send
+the link and Windows credentials securely to the team. Participants open the
+link in a browser and sign in to the VM without Azure portal or Entra ID
+accounts. Links are not created automatically and do not contain credentials;
+delete them after use. See Microsoft's
+[shareable-link instructions](https://learn.microsoft.com/en-us/azure/bastion/shareable-link).
+RDP and SSH require enabled guest services, appropriate guest firewall rules
+and account permissions. Bastion does not change Windows Server's two
+simultaneous administrative RDP sessions; additional sessions require a
+properly licensed Remote Desktop Services deployment.
 
 For VMConnect from Hyper-V Manager on STORAGE01, the host NSGs allow TCP 2179
 from STORAGE01's private IP to HV01 and HV02. Verify the Windows host firewall,
@@ -322,12 +327,12 @@ prepared demo guest images retain their own credentials.
 
 ## Cost and lifecycle
 
-Five Azure VMs, managed disks, networking, Basic Bastion, the infrastructure
+Five Azure VMs, managed disks, networking, Standard Bastion, the infrastructure
 NAT Gateway, its public IP, and outbound data transfer can incur charges. Use the
 [Azure pricing calculator](https://azure.microsoft.com/pricing/calculator/)
 with your region, sizes, OS, disks, running hours and network services. No
 price is assumed. Deallocated VMs stop compute charges, but disks and other
-resources can continue to incur charges. Stop guests before hosts, storage and
+resources, including Bastion, can continue to incur charges until deleted. Stop guests before hosts, storage and
 DC; restore infrastructure services before hosts and guests. Validate the
 stop and start procedure before relying on it.
 

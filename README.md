@@ -24,9 +24,10 @@ must verify the required functionality in their own environment.
   the router uses username/password SSH without provisioning a public key.
   The VMs have no public IPs; Bastion and the infrastructure subnet's NAT
   Gateway each have a public IP. The NAT Gateway incurs additional charges.
-* The template adds Basic Azure Bastion with a dedicated `10.10.3.0/26`
-  subnet. Its subnet is allowed to reach Windows VMs on TCP 3389 and the
-  router on TCP 22. Verify browser connectivity before the event.
+* The template adds Standard Azure Bastion with shareable links enabled and a
+  dedicated `10.10.3.0/26` subnet. Its subnet is allowed to reach Windows VMs
+  on TCP 3389 and the router on TCP 22. Create links separately and verify
+  browser connectivity before the event.
 * HV01 and HV02 use `MicrosoftWindowsServer:WindowsServer:2025-datacenter-core-g2:latest`.
   This is Server Core, not a vCPU limit. Verify the SKU in your region with
   `az vm image list --location <region> --publisher MicrosoftWindowsServer --offer WindowsServer --sku 2025-datacenter-core-g2 --all`.
