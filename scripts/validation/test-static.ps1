@@ -169,6 +169,34 @@ if ($existingRules.Count -ne 1 -or
     (ConvertTo-Json -InputObject $vxlanResources -Depth 20 -Compress)) {
     throw 'Existing mode may deploy only the two targeted VXLAN rules on each host.'
 }
+$vmconnectModule = @($template.resources | Where-Object { $_.copy.name -eq 'hostVmconnectRule' })
+$expectedVmconnectHosts = "[length(createArray(createObject('name', 'HV01', 'ip', parameters('hostOneIp')), createObject('name', 'HV02', 'ip', parameters('hostTwoIp'))))]"
+$expectedVmconnectNsg = "[format('nsg-{0}', createArray(createObject('name', 'HV01', 'ip', parameters('hostOneIp')), createObject('name', 'HV02', 'ip', parameters('hostTwoIp')))[copyIndex()].name)]"
+$expectedVmconnectIp = "[createArray(createObject('name', 'HV01', 'ip', parameters('hostOneIp')), createObject('name', 'HV02', 'ip', parameters('hostTwoIp')))[copyIndex()].ip]"
+if ($vmconnectModule.Count -ne 1 -or
+    $vmconnectModule[0].condition -ne "[or(equals(parameters('vnetMode'), 'create'), equals(parameters('vnetMode'), 'existing'))]" -or
+    $vmconnectModule[0].copy.count -ne $expectedVmconnectHosts -or
+    $vmconnectModule[0].properties.parameters.nsgName.value -ne $expectedVmconnectNsg -or
+    $vmconnectModule[0].properties.parameters.hostIp.value -ne $expectedVmconnectIp -or
+    $vmconnectModule[0].properties.parameters.storageIp.value -ne "[parameters('storageIp')]" -or
+    'windows' -notin @($vmconnectModule[0].dependsOn) -or
+    'existingHostVxlanRules' -notin @($vmconnectModule[0].dependsOn)) {
+    throw 'Both new and existing host NSGs must receive a VMConnect rule after the other NSG writes.'
+}
+$vmconnectResources = @($vmconnectModule[0].properties.template.resources)
+$vmconnectRule = @($vmconnectResources | Where-Object {
+    $_.type -eq 'Microsoft.Network/networkSecurityGroups/securityRules' -and
+    $_.name -like "*'vmconnect-from-storage'*" -and $_.properties.priority -eq 115 -and
+    $_.properties.direction -eq 'Inbound' -and $_.properties.access -eq 'Allow' -and
+    $_.properties.protocol -eq 'Tcp' -and $_.properties.sourcePortRange -eq '*' -and
+    $_.properties.sourceAddressPrefix -eq "[parameters('storageIp')]" -and
+    $_.properties.destinationAddressPrefix -eq "[parameters('hostIp')]" -and
+    $_.properties.destinationPortRange -eq '2179'
+})
+if ($vmconnectResources.Count -ne 1 -or $vmconnectRule.Count -ne 1 -or
+    '2179' -in $generalTcp[0].properties.destinationPortRanges) {
+    throw 'VMConnect TCP 2179 must be allowed only from STORAGE01 to each host.'
+}
 $dnsPrefix = $windowsModule[0].properties.parameters.dnsClientPrefix
 $expectedDnsPrefix = "[if(equals(variables('windowsMachines')[copyIndex()].name, 'DC01'), createObject('value', parameters('vnetPrefix')), createObject('value', ''))]"
 if ($dnsPrefix -cne $expectedDnsPrefix) {

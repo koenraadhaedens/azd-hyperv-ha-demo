@@ -4,7 +4,8 @@
 
 The existing-lab path preserves the resource group, VNet, route table,
 router NSG and NIC, Windows VMs, their NICs and NSGs, ROUTER01 and Bastion.
-It declares only the two targeted VXLAN security rules on each host NSG.
+It declares the two targeted VXLAN security rules and the STORAGE01-to-host
+VMConnect TCP 2179 rule on each host NSG.
 `azd provision --preview` skips preprovision and its short output does not
 necessarily show all nested changes. Review an expanded what-if before
 deployment and do not bypass the preprovision checks.
@@ -14,8 +15,8 @@ standalone preview, first run `.\scripts\deploy\check-existing-vnet.ps1` in
 the selected environment; it verifies ownership and saves the mode locally.
 
 The preprovision hooks verify lab ownership, required VMs, host NIC
-associations and VXLAN rule priority conflicts. The checks support the documented
-default host addresses for existing labs and refuse an incomplete existing
+associations and reserved rule priority conflicts. The checks support the documented
+default host and storage addresses for existing labs and refuse an incomplete existing
 lab rather than silently recreating resources. Consequently, they cannot yet
 resume a partial initial deployment with an existing VNet. Existing-mode
 deployment also does not apply changes to preserved infrastructure; inspect
@@ -95,6 +96,11 @@ or SSH for ROUTER01. Basic uses browser connections and the default ports;
 native clients and custom ports require Standard or higher. RDP and SSH also
 require enabled guest services, appropriate guest firewall rules and account
 permissions.
+
+For VMConnect from Hyper-V Manager on STORAGE01, the host NSGs allow TCP 2179
+from STORAGE01's private IP to HV01 and HV02. Verify the Windows host firewall,
+account permissions and live connectivity separately. On STORAGE01, run
+`Test-NetConnection HV01 -Port 2179` and repeat for HV02.
 
 The default domain is `contoso.local` with NetBIOS name `CONTOSO`. Override
 both `DOMAIN_NAME` and `DOMAIN_NETBIOS` with `azd env set` before provisioning

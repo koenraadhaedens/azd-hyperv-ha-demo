@@ -180,5 +180,19 @@ module existingHostVxlanRules './modules/vxlan-rules.bicep' = [for host in [
   }
 }]
 
+module hostVmconnectRule './modules/vmconnect-rule.bicep' = [for host in [
+  { name: 'HV01', ip: hostOneIp }
+  { name: 'HV02', ip: hostTwoIp }
+]: if (vnetMode == 'create' || vnetMode == 'existing') {
+  name: 'vmconnect-rule-${host.name}'
+  scope: existingResourceGroup
+  dependsOn: [windows, existingHostVxlanRules]
+  params: {
+    nsgName: 'nsg-${host.name}'
+    hostIp: host.ip
+    storageIp: storageIp
+  }
+}]
+
 output resourceGroupName string = existingResourceGroup.name
 output routerNicId string = network.outputs.routerNicId

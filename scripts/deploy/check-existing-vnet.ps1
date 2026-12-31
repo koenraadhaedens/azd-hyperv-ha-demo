@@ -75,6 +75,14 @@ if ($exists -eq 'true') {
                 throw "Required VM $name is missing or does not belong to this lab; refusing to provision."
             }
         }
+        $storageNicJson = & az network nic show --resource-group $group --name 'nic-STORAGE01' --subscription $subscription --output json
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to inspect STORAGE01 NIC; refusing to provision.' }
+        $storageNic = $storageNicJson | ConvertFrom-Json
+        if (@($storageNic.ipConfigurations).Count -ne 1 -or
+            $storageNic.ipConfigurations[0].privateIPAddress -ne '10.10.1.10' -or
+            $storageNic.virtualMachine.id -notlike '*/virtualMachines/STORAGE01') {
+            throw 'STORAGE01 NIC does not match the supported existing-lab topology.'
+        }
         $hosts = @(
             @{ name = 'HV01'; ip = '10.10.0.11'; peer = '10.10.0.12' }
             @{ name = 'HV02'; ip = '10.10.0.12'; peer = '10.10.0.11' }
@@ -100,6 +108,25 @@ if ($exists -eq 'true') {
             & (Join-Path $PSScriptRoot '..\networking\check-vxlan-nsg.ps1') `
                 -NetworkSecurityGroup $nsg -HostIp $hostConfig.ip -PeerIps @($hostConfig.peer, '10.10.1.20') `
                 -AllowMissing | Out-Null
+            $vmconnect = @($nsg.securityRules | Where-Object name -eq 'vmconnect-from-storage')
+            $collision = @($nsg.securityRules | Where-Object {
+                $_.direction -eq 'Inbound' -and $_.priority -eq 115 -and $_.name -ne 'vmconnect-from-storage'
+            })
+            if ($collision.Count -or $vmconnect.Count -gt 1) {
+                throw "$name NSG has a conflicting VMConnect rule or priority."
+            }
+            if ($vmconnect.Count -and (
+                $vmconnect[0].priority -ne 115 -or $vmconnect[0].direction -ne 'Inbound' -or
+                $vmconnect[0].access -ne 'Allow' -or $vmconnect[0].protocol -ne 'Tcp' -or
+                $vmconnect[0].sourceAddressPrefix -ne '10.10.1.10' -or
+                $vmconnect[0].sourceAddressPrefixes -or $vmconnect[0].sourceApplicationSecurityGroups -or
+                $vmconnect[0].sourcePortRange -ne '*' -or $vmconnect[0].sourcePortRanges -or
+                $vmconnect[0].destinationAddressPrefix -ne $hostConfig.ip -or
+                $vmconnect[0].destinationAddressPrefixes -or $vmconnect[0].destinationApplicationSecurityGroups -or
+                $vmconnect[0].destinationPortRange -ne '2179' -or $vmconnect[0].destinationPortRanges
+            )) {
+                throw "$name NSG VMConnect rule does not match the supported existing-lab topology."
+            }
         }
         $mode = 'existing'
     }

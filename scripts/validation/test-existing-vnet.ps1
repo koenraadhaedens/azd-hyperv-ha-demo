@@ -9,6 +9,7 @@ $env:AZURE_ENV_NAME = 'test'
 $global:VnetTest = @{
     groupExists = $true; groupOwned = $true; mode = ''; failList = $false
     missingVm = $false; conflictingNsg = $false; unrelatedResource = $false
+    storageIp = '10.10.1.10'; vmconnectRule = 'missing'
     locationMissing = $false; savedLocation = ''; checkedGroup = ''
     vnets = @(@{
         name = 'vnet-lab'; location = 'eastus2'
@@ -73,7 +74,12 @@ function az {
     }
     if ($args[0] -eq 'network' -and $args[1] -eq 'nic') {
         $name = $args[[Array]::IndexOf($args, '--name') + 1] -replace '^nic-', ''
-        $ip = if ($name -eq 'HV01') { '10.10.0.11' } else { '10.10.0.12' }
+        $ip = switch ($name) {
+            'HV01' { '10.10.0.11' }
+            'HV02' { '10.10.0.12' }
+            'STORAGE01' { $global:VnetTest.storageIp }
+            default { throw "Unexpected NIC $name." }
+        }
         return ConvertTo-Json -InputObject @{
             ipConfigurations = @(@{ privateIPAddress = $ip })
             virtualMachine = @{ id = "/virtualMachines/$name" }
@@ -81,8 +87,18 @@ function az {
         } -Depth 8 -Compress
     }
     if ($args[0] -eq 'network' -and $args[1] -eq 'nsg') {
+        $name = $args[[Array]::IndexOf($args, '--name') + 1]
+        $hostIp = if ($name -eq 'nsg-HV01') { '10.10.0.11' } else { '10.10.0.12' }
         $rules = if ($global:VnetTest.conflictingNsg) {
             @(@{ name = 'other'; priority = 105; direction = 'Inbound' })
+        } elseif ($global:VnetTest.vmconnectRule -eq 'collision') {
+            @(@{ name = 'other'; priority = 115; direction = 'Inbound' })
+        } elseif ($global:VnetTest.vmconnectRule -in @('valid', 'invalid')) {
+            $source = if ($global:VnetTest.vmconnectRule -eq 'valid') { '10.10.1.10' } else { '*' }
+            @(@{ name = 'vmconnect-from-storage'; priority = 115; direction = 'Inbound'
+                access = 'Allow'; protocol = 'Tcp'; sourcePortRange = '*'
+                sourceAddressPrefix = $source; destinationAddressPrefix = $hostIp
+                destinationPortRange = '2179' })
         } else { @() }
         return ConvertTo-Json -InputObject @{
             location = 'eastus2'
@@ -113,6 +129,17 @@ try {
     $global:VnetTest.conflictingNsg = $true
     Expect-Failure 'Conflicting NSG priority' 'reserved VXLAN priority'
     $global:VnetTest.conflictingNsg = $false
+    $global:VnetTest.vmconnectRule = 'valid'
+    & $script | Out-Null
+    if ($global:VnetTest.mode -ne 'existing') { throw 'A matching VMConnect rule must be reusable.' }
+    $global:VnetTest.vmconnectRule = 'collision'
+    Expect-Failure 'Conflicting VMConnect priority' 'conflicting VMConnect rule or priority'
+    $global:VnetTest.vmconnectRule = 'invalid'
+    Expect-Failure 'Mismatched VMConnect rule' 'VMConnect rule does not match'
+    $global:VnetTest.vmconnectRule = 'missing'
+    $global:VnetTest.storageIp = '10.10.1.11'
+    Expect-Failure 'Unexpected storage address' 'STORAGE01 NIC does not match'
+    $global:VnetTest.storageIp = '10.10.1.10'
     $global:VnetTest.groupExists = $false
     $global:VnetTest.locationMissing = $true
     $env:AZURE_ENV_NAME = 'team1'

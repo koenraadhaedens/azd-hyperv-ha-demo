@@ -49,6 +49,8 @@ use private addresses and restrict inbound sources to configured lab peers
 and management prefix; RPC dynamic port ranges remain broad for Windows
 clustering. Egress, DNS, VM Agent reachability, NSGs and host firewalls need
 live verification. No VPN or private administrator workstation is provisioned.
+Both host NIC NSGs allow TCP 2179 from STORAGE01 for VMConnect. Windows
+firewall rules and account permissions must also allow the connection.
 
 `HVCLUSTER01` is proposed as a distributed management name using node
 addresses, not a floating address assumed to move between Azure NICs. The
