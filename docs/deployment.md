@@ -23,13 +23,16 @@ and reconcile such changes separately.
 
 `azd up` and `azd provision` can create billable resources. The post-provision
 hook attempts forest creation, DNS configuration, domain joins for HV01,
-HV02 and STORAGE01, and Hyper-V installation on the hosts. Storage setup,
-Failover Clustering feature installation and cluster creation are exercises.
+HV02 and STORAGE01, Hyper-V installation on the hosts, and iSCSI setup. It
+prepares STORAGE01's single matching empty data disk, configures the target
+for HV01/HV02, and connects persistent iSCSI sessions from both hosts.
+Failover Clustering feature installation, shared-LUN initialization and
+cluster creation remain exercises.
 An opt-in overlay orchestration is available,
 but has not been validated end to end on Azure. Successful completion means
-the selected stages completed, not that the optional overlay, storage or
-cluster works. Validate the entire workflow before an event. `azd deploy` does
-not run `postprovision` and is not a substitute.
+the selected stages completed, not that the optional overlay, persistent
+reservations or cluster work. Validate the entire workflow before an event.
+`azd deploy` does not run `postprovision` and is not a substitute.
 
 The exercise scripts are not a complete automated installation procedure.
 You need guest images and a validated endpoint underlay.
@@ -240,14 +243,13 @@ The automated stage never uninstalls an existing cluster feature.
 
 Follow [networking](networking.md) and complete its live tests before cluster
 work.
-On STORAGE01 inspect `Get-Disk`, select the exact empty data disk unique ID,
-then run `prepare-target-disk.ps1 -DiskUniqueId <id> -Confirm`; this destroys
-the selected disk's contents if it is RAW. Run `configure-iscsi-target.ps1`
-and obtain the target IQN. On each host run
-`configure-iscsi-initiator.ps1 -TargetIqn <iqn>` and `test-storage.ps1
--TargetIqn <iqn>`. Compare disk unique IDs and take the shared LUN offline on
-HV02 before running `initialize-shared-lun.ps1 -DiskUniqueId <id> -Confirm`
-once on HV01. Never initialize on both nodes.
+After `azd up`, verify the persistent iSCSI sessions and compare the disk
+unique IDs on HV01 and HV02. The bootstrap only formats STORAGE01's single
+non-system disk whose size matches its attached Azure data disk; it refuses
+ambiguous or already-initialized disks that do not match the expected volume.
+Take the shared LUN offline on HV02 before running
+`initialize-shared-lun.ps1 -DiskUniqueId <id> -Confirm` once on HV01. Never
+initialize on both nodes.
 
 On a host run `cluster\validate-cluster.ps1`; inspect the full report,
 including reservations, and resolve failures. The cluster creation helper

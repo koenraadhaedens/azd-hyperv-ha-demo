@@ -24,4 +24,5 @@ foreach ($session in $sessions | Where-Object { -not $_.IsPersistent }) {
 if (@(Get-IscsiSession | Where-Object { $_.TargetNodeAddress -eq $TargetIqn -and -not $_.IsPersistent }).Count) {
     throw 'At least one target session is not persistent.'
 }
+Write-Output 'NESTED_HV_ISCSI_INITIATOR_READY'
 Write-Output 'iSCSI session connected. Do not initialize the shared LUN from both nodes.'

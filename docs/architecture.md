@@ -4,8 +4,9 @@
 
 Each team receives five Azure VMs in a separate resource group and VNet. The
 post-provision hook configures AD DS, DNS, domain membership and Hyper-V.
-Shared storage and the failover cluster are exercises. Overlay configuration
-is optional and requires separate setup and verification.
+It also configures the STORAGE01 iSCSI target and persistent connections from
+both hosts. Shared-LUN initialization and the failover cluster are exercises.
+Overlay configuration is optional and requires separate setup and verification.
 
 The following diagram shows the intended optional overlay:
 

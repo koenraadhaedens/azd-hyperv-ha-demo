@@ -9,6 +9,7 @@ param adminUser string
 @secure()
 param adminPassword string
 param allowedPeerIps array
+param iscsiPeerIps array = []
 param vxlanPeerIps array = []
 param vxlanPort int = 4789
 param dnsClientPrefix string = ''
@@ -41,7 +42,6 @@ resource nsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
             '389'
             '445'
             '464'
-            '3260'
             '3268-3269'
             '3343'
             '5985-5986'
@@ -127,6 +127,21 @@ resource nsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
         }
       }
     ]
+  }
+}
+
+resource iscsiTcp 'Microsoft.Network/networkSecurityGroups/securityRules@2024-05-01' = if (!empty(iscsiPeerIps)) {
+  parent: nsg
+  name: 'iscsi-from-hyperv'
+  properties: {
+    priority: 125
+    direction: 'Inbound'
+    access: 'Allow'
+    protocol: 'Tcp'
+    sourceAddressPrefixes: iscsiPeerIps
+    sourcePortRange: '*'
+    destinationAddressPrefix: privateIp
+    destinationPortRange: '3260'
   }
 }
 

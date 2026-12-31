@@ -93,17 +93,33 @@ $password = Get-AzdParameter -Name 'ADMIN_PASSWORD' -ParameterName 'adminPasswor
 $resourceGroup = "rg-$environment"
 $managedCommand = Join-Path $PSScriptRoot 'invoke-managed-command.ps1'
 $domainScripts = Join-Path $PSScriptRoot '..\domain'
+$storageScripts = Join-Path $PSScriptRoot '..\storage'
 
 . (Join-Path $PSScriptRoot 'domain-vm-helpers.ps1')
 
 $dcNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-DC01')
 $routerNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-router01')
+$storageNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-STORAGE01')
+$hostOneNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-HV01')
+$hostTwoNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-HV02')
 $dcIp = $dcNic.ipConfigurations[0].privateIPAddress
 $routerIp = $routerNic.ipConfigurations[0].privateIPAddress
+$storageIp = $storageNic.ipConfigurations[0].privateIPAddress
+$hostOneIp = $hostOneNic.ipConfigurations[0].privateIPAddress
+$hostTwoIp = $hostTwoNic.ipConfigurations[0].privateIPAddress
 if (-not [System.Net.IPAddress]::TryParse($dcIp, [ref] $null) -or
-    -not [System.Net.IPAddress]::TryParse($routerIp, [ref] $null)) {
-    throw 'DC01 or ROUTER01 has no valid private IP address.'
+    -not [System.Net.IPAddress]::TryParse($routerIp, [ref] $null) -or
+    -not [System.Net.IPAddress]::TryParse($storageIp, [ref] $null) -or
+    -not [System.Net.IPAddress]::TryParse($hostOneIp, [ref] $null) -or
+    -not [System.Net.IPAddress]::TryParse($hostTwoIp, [ref] $null)) {
+    throw 'A required lab VM has no valid private IP address.'
 }
+$storageVm = Invoke-AzJson -Arguments @('vm', 'show', '--resource-group', $resourceGroup, '--name', 'STORAGE01')
+$storageDataDisks = @($storageVm.storageProfile.dataDisks)
+if ($storageDataDisks.Count -ne 1 -or $storageDataDisks[0].diskSizeGb -lt 1) {
+    throw 'STORAGE01 must have exactly one attached data disk before iSCSI setup.'
+}
+$storageDataDiskGiB = [int] $storageDataDisks[0].diskSizeGb
 $management = Invoke-AzJson -Arguments @('network', 'vnet', 'subnet', 'show', '--resource-group', $resourceGroup, '--vnet-name', 'vnet-lab', '--name', 'management')
 $infrastructure = Invoke-AzJson -Arguments @('network', 'vnet', 'subnet', 'show', '--resource-group', $resourceGroup, '--vnet-name', 'vnet-lab', '--name', 'infrastructure')
 $reverseNetworks = @($management.addressPrefix, $infrastructure.addressPrefix)
@@ -255,10 +271,47 @@ foreach ($vm in @('HV01', 'HV02')) {
     }
     if (-not $ready) { throw "Hyper-V on $vm did not become ready after repeated restarts." }
 }
+$diskSetupScript = Get-Content -LiteralPath (Join-Path $storageScripts 'configure-storage-disk.ps1') -Raw
+$output = Invoke-Guest -VmName 'STORAGE01' -Script $diskSetupScript `
+    -Parameters @{ ExpectedSizeGiB = $storageDataDiskGiB } -TimeoutSeconds 1800
+if (@($output -split '\r?\n' | Where-Object { $_ -match '^NESTED_HV_ISCSI_DISK_READY=' }).Count -ne 1) {
+    throw 'STORAGE01 data disk preparation did not return its readiness marker.'
+}
+$targetScript = Get-Content -LiteralPath (Join-Path $storageScripts 'configure-iscsi-target.ps1') -Raw
+$targetIqn = $null
+for ($attempt = 0; $attempt -lt 4; $attempt++) {
+    Wait-VmAgent -VmName 'STORAGE01'
+    $targetOutput = Invoke-Guest -VmName 'STORAGE01' -Script $targetScript -Parameters @{
+        InitiatorIp1 = $hostOneIp
+        InitiatorIp2 = $hostTwoIp
+    } -TimeoutSeconds 1800
+    $targetIqnLines = @($targetOutput -split '\r?\n' | Where-Object { $_ -match '^NESTED_HV_ISCSI_TARGET_IQN=iqn\.' })
+    if ($targetIqnLines.Count -eq 1) {
+        $targetIqn = $targetIqnLines[0].Substring('NESTED_HV_ISCSI_TARGET_IQN='.Length)
+        break
+    }
+    if (-not (Test-Marker -Output $targetOutput -Marker 'NESTED_HV_ISCSI_TARGET_REBOOT')) {
+        throw 'STORAGE01 iSCSI target configuration returned an unexpected result.'
+    }
+    Invoke-LabVmRestart -VmName 'STORAGE01'
+}
+if ([string]::IsNullOrWhiteSpace($targetIqn)) {
+    throw 'STORAGE01 iSCSI target setup did not complete after repeated restarts.'
+}
+$initiatorScript = Get-Content -LiteralPath (Join-Path $storageScripts 'configure-iscsi-initiator.ps1') -Raw
+foreach ($vm in @('HV01', 'HV02')) {
+    $output = Invoke-Guest -VmName $vm -Script $initiatorScript -Parameters @{
+        TargetIp = $storageIp
+        TargetIqn = $targetIqn
+    } -TimeoutSeconds 600
+    if (-not (Test-Marker -Output $output -Marker 'NESTED_HV_ISCSI_INITIATOR_READY')) {
+        throw "iSCSI initiator setup did not complete on $vm."
+    }
+}
 if ($presentImageSettings.Count -eq 2) {
     & (Join-Path $PSScriptRoot 'configure-overlay.ps1') `
         -SubscriptionId $subscription -ResourceGroup $resourceGroup -Location $location `
         -ImageUri $overlayImageUri -ImageSha512 $overlayImageSha512 `
         -ImageFormat $overlayImageFormat -AllowWildcardExternal
 }
-Write-Output 'Domain joins and Hyper-V setup completed. Storage, Failover Clustering and cluster creation are manual exercises.'
+Write-Output 'Domain, Hyper-V and iSCSI setup completed. Failover Clustering, shared-LUN initialization and cluster creation remain manual exercises.'

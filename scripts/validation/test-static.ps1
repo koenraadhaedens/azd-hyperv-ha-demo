@@ -90,6 +90,16 @@ if ($windowsModule[0].properties.parameters.bastionSubnetPrefix.value -ne "[para
     throw 'Windows VM modules must receive the Bastion subnet prefix.'
 }
 $windowsNsg = @($windowsResources | Where-Object type -eq 'Microsoft.Network/networkSecurityGroups')
+$iscsiRules = @($windowsResources | Where-Object {
+    $_.type -eq 'Microsoft.Network/networkSecurityGroups/securityRules' -and
+    $_.condition -eq "[not(empty(parameters('iscsiPeerIps')))]" -and
+    $_.name -like "*'iscsi-from-hyperv'*" -and $_.properties.priority -eq 125 -and
+    $_.properties.direction -eq 'Inbound' -and $_.properties.access -eq 'Allow' -and
+    $_.properties.protocol -eq 'Tcp' -and
+    $_.properties.sourceAddressPrefixes -eq "[parameters('iscsiPeerIps')]" -and
+    $_.properties.destinationAddressPrefix -eq "[parameters('privateIp')]" -and
+    $_.properties.destinationPortRange -eq '3260'
+})
 $rdp = @($windowsNsg.properties.securityRules | Where-Object {
     $_.name -eq 'bastion-rdp' -and $_.properties.direction -eq 'Inbound' -and
     $_.properties.access -eq 'Allow' -and $_.properties.protocol -eq 'Tcp' -and
@@ -99,6 +109,15 @@ $rdp = @($windowsNsg.properties.securityRules | Where-Object {
 })
 if ($windowsNsg.Count -ne 1 -or $rdp.Count -ne 1) {
     throw 'Windows VM NSGs must allow Bastion RDP to the VM private IP.'
+}
+$iscsiPeers = $windowsModule[0].properties.parameters.iscsiPeerIps
+$generalTcp = @($windowsNsg.properties.securityRules | Where-Object name -eq 'lab-tcp')
+if ($iscsiRules.Count -ne 1 -or
+    $iscsiPeers -notlike "*STORAGE01*" -or
+    $iscsiPeers -notlike "*parameters('hostOneIp')*" -or
+    $iscsiPeers -notlike "*parameters('hostTwoIp')*" -or
+    $generalTcp[0].properties.destinationPortRanges -contains '3260') {
+    throw 'Only the two Hyper-V hosts may reach STORAGE01 on iSCSI TCP 3260.'
 }
 $vxlanPeers = $windowsModule[0].properties.parameters.vxlanPeerIps
 $expectedVxlanPeers = "[if(equals(variables('windowsMachines')[copyIndex()].name, 'HV01'), createObject('value', createArray(parameters('hostTwoIp'), parameters('routerIp'))), if(equals(variables('windowsMachines')[copyIndex()].name, 'HV02'), createObject('value', createArray(parameters('hostOneIp'), parameters('routerIp'))), createObject('value', createArray())))]"

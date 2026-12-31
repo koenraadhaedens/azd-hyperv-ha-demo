@@ -34,6 +34,9 @@ $global:NestedHvDomainTest = @{
     hyperv = @{ HV01 = $false; HV02 = $false }
     pending = @{}
     imageMode = ''
+    iscsiHosts = [System.Collections.Generic.List[string]]::new()
+    iscsiTargetConfigured = $false
+    iscsiDiskConfigured = $false
     configMode = $true
     configMissing = $false
     mode = 'create'
@@ -118,9 +121,17 @@ function az {
             return
         }
         'network nic' {
-            $ip = if ($name -eq 'nic-DC01') { '10.10.0.10' } else { '10.10.1.20' }
+            $ip = switch ($name) {
+                'nic-DC01' { '10.10.0.10' }
+                'nic-router01' { '10.10.1.20' }
+                'nic-STORAGE01' { '10.10.1.10' }
+                'nic-HV01' { '10.10.0.11' }
+                'nic-HV02' { '10.10.0.12' }
+                default { throw "Unexpected network interface: $name" }
+            }
             @{ ipConfigurations = @(@{ privateIPAddress = $ip }) }
         }
+        'vm show' { @{ storageProfile = @{ dataDisks = @(@{ diskSizeGb = 160 }) } } }
         'network vnet' {
             if ($args[2] -eq 'subnet') {
                 $prefix = if ($name -eq 'management') { '10.10.0.0/24' } else { '10.10.1.0/24' }
@@ -192,6 +203,32 @@ function Invoke-WebRequest {
             $kind = 'join'
         }
         elseif ($source -match 'NESTED_HV_HYPERV_REBOOT') { $kind = 'hyperv' }
+        elseif ($source -match 'NESTED_HV_ISCSI_DISK_READY') {
+            $size = @($request.properties.parameters | Where-Object name -eq 'ExpectedSizeGiB')
+            if ($vm -ne 'STORAGE01' -or $size.Count -ne 1 -or $size[0].value -ne '160') {
+                throw 'Storage disk preparation must target STORAGE01 using its attached disk size.'
+            }
+            $kind = 'iscsi-disk'
+        }
+        elseif ($source -match 'NESTED_HV_ISCSI_TARGET_IQN=') {
+            $ipOne = @($request.properties.parameters | Where-Object name -eq 'InitiatorIp1')
+            $ipTwo = @($request.properties.parameters | Where-Object name -eq 'InitiatorIp2')
+            if ($vm -ne 'STORAGE01' -or $ipOne.Count -ne 1 -or $ipOne[0].value -ne '10.10.0.11' -or
+                $ipTwo.Count -ne 1 -or $ipTwo[0].value -ne '10.10.0.12') {
+                throw 'The target must be restricted to HV01 and HV02.'
+            }
+            $kind = 'iscsi-target'
+        }
+        elseif ($source -match 'NESTED_HV_ISCSI_INITIATOR_READY') {
+            $targetIp = @($request.properties.parameters | Where-Object name -eq 'TargetIp')
+            $targetIqn = @($request.properties.parameters | Where-Object name -eq 'TargetIqn')
+            if ($vm -notin @('HV01', 'HV02') -or $targetIp.Count -ne 1 -or
+                $targetIp[0].value -ne '10.10.1.10' -or $targetIqn.Count -ne 1 -or
+                $targetIqn[0].value -ne 'iqn.2026-01.local.contoso:hvcluster') {
+                throw 'Both hosts must connect to the configured STORAGE01 target.'
+            }
+            $kind = 'iscsi-initiator'
+        }
         elseif ($source -match 'NESTED_HV_MEMBER_DNS_REBOOT') { $kind = 'member-dns' }
         else { throw 'Unexpected guest script.' }
         $global:NestedHvDomainTest.runs[$run] = @{ kind = $kind; vm = $vm }
@@ -263,6 +300,18 @@ function Invoke-WebRequest {
                 $global:NestedHvDomainTest.pending[$entry.vm] = 'hyperv'
                 'NESTED_HV_HYPERV_REBOOT'
             }
+        }
+        'iscsi-disk' {
+            $global:NestedHvDomainTest.iscsiDiskConfigured = $true
+            'NESTED_HV_ISCSI_DISK_READY=test-disk-unique-id'
+        }
+        'iscsi-target' {
+            $global:NestedHvDomainTest.iscsiTargetConfigured = $true
+            'NESTED_HV_ISCSI_TARGET_IQN=iqn.2026-01.local.contoso:hvcluster'
+        }
+        'iscsi-initiator' {
+            $global:NestedHvDomainTest.iscsiHosts.Add($entry.vm)
+            'NESTED_HV_ISCSI_INITIATOR_READY'
         }
     }
     $state = if ($failed) { 'Failed' } else { 'Succeeded' }
@@ -364,8 +413,11 @@ try {
         $global:NestedHvDomainTest.dcReadyChecks -lt 2 -or
         $global:NestedHvDomainTest.restarts.Count -ne 6 -or
         @($global:NestedHvDomainTest.joined.Values | Where-Object { -not $_ }).Count -or
-        @($global:NestedHvDomainTest.hyperv.Values | Where-Object { -not $_ }).Count) {
-        throw 'Preconfigured VNet DNS must retain readiness checks without DNS updates or DNS refresh restarts.'
+        @($global:NestedHvDomainTest.hyperv.Values | Where-Object { -not $_ }).Count -or
+        -not $global:NestedHvDomainTest.iscsiDiskConfigured -or
+        -not $global:NestedHvDomainTest.iscsiTargetConfigured -or
+        ((@($global:NestedHvDomainTest.iscsiHosts | Sort-Object -Unique) -join ',') -ne 'HV01,HV02')) {
+        throw 'Preconfigured VNet DNS and complete iSCSI setup did not preserve the expected orchestration.'
     }
     & {
         function Get-NetRoute { [pscustomobject]@{ RouteMetric = 1; InterfaceMetric = 1; InterfaceIndex = 2 } }
@@ -526,7 +578,7 @@ try {
     } catch {
         if ($_.Exception.Message -notlike '*parameter adminPassword is missing or inaccessible*') { throw }
     }
-    Write-Output 'Domain and Hyper-V ordering, protected secrets, resume and failure tests passed (mocked Azure).'
+    Write-Output 'Domain, Hyper-V and iSCSI ordering, protected secrets, resume and failure tests passed (mocked Azure).'
 } finally {
     Remove-Item Function:\az, Function:\azd, Function:\Get-Content, Function:\Invoke-WebRequest, Function:\Start-Sleep,
         Function:\Start-Job, Function:\Wait-Job, Function:\Receive-Job, Function:\Remove-Job

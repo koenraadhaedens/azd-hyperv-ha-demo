@@ -129,6 +129,7 @@ module windows './modules/windows-vm.bicep' = [for machine in windowsMachines: i
     adminUser: adminUser
     adminPassword: adminPassword
     allowedPeerIps: peerIps
+    iscsiPeerIps: machine.name == 'STORAGE01' ? [hostOneIp, hostTwoIp] : []
     vxlanPeerIps: machine.name == 'HV01' ? [hostTwoIp, routerIp] : (machine.name == 'HV02' ? [hostOneIp, routerIp] : [])
     vxlanPort: vxlanPort
     dnsClientPrefix: machine.name == 'DC01' ? vnetPrefix : ''

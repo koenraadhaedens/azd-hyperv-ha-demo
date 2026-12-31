@@ -14,10 +14,12 @@ cluster. Trainers should verify the following limitations before an event:
 * Check Server Core image and VM SKU availability in the chosen region.
   Verify Basic Bastion access; the Developer-to-Basic upgrade path and browser
   connections have not been validated end to end.
-* iSCSI scripts require explicit disk IDs and manual confirmations. They do
-  not automatically prove persistent reservations or fully resume all
-  partially-created states. `configure-csv.ps1` requires manual inspection
-  if a disk was already added.
+* The `azd up` iSCSI bootstrap only formats a single non-system disk matching
+  STORAGE01's attached data-disk size, and refuses ambiguous or mismatched
+  disks. It does not initialize the shared LUN or prove persistent
+  reservations. Manual disk scripts require explicit disk IDs and
+  confirmations; `configure-csv.ps1` requires inspection if a disk was
+  already added.
 * Cluster validation report interpretation is manual. Cluster creation
   requires explicit operator attestations, not proof from an automated gate.
   CredSSP migration requires a suitable interactive authentication context.

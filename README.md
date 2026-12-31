@@ -2,8 +2,10 @@
 
 Deploy an isolated Azure environment for each team to practise Hyper-V and
 Windows Server Failover Clustering. `azd up` provisions the infrastructure
-and attempts to configure AD DS, DNS, domain membership and Hyper-V. Shared storage,
-Failover Clustering installation and cluster creation are team exercises.
+and attempts to configure AD DS, DNS, domain membership, Hyper-V, the iSCSI
+target and persistent host connections.
+Failover Clustering installation, shared-LUN initialization and cluster creation
+remain team exercises.
 During provisioning, an interactive prompt offers to enable the experimental
 VXLAN proof after reviewing its wildcard WinNAT risk.
 
