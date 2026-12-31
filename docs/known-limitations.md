@@ -14,6 +14,10 @@ cluster. Trainers should verify the following limitations before an event:
 * Check Server Core image and VM SKU availability in the chosen region.
   Verify Standard Bastion shareable links and browser connections before the
   event; they have not been validated end to end.
+* Six domain-admin participant accounts share the VM and router administrator
+  password. Use only trusted participants and isolated, disposable team labs.
+  RDS licensing, six simultaneous sessions, and STORAGE01 performance have not
+  been validated; the hook does not configure an RDS license server.
 * The `azd up` iSCSI bootstrap only formats a single non-system disk matching
   STORAGE01's attached data-disk size, and refuses ambiguous or mismatched
   disks. It does not initialize the shared LUN or prove persistent

@@ -3,7 +3,9 @@
 ## Deployment scope
 
 Each team receives five Azure VMs in a separate resource group and VNet. The
-post-provision hook configures AD DS, DNS, domain membership and Hyper-V.
+post-provision hook configures AD DS, DNS, domain membership and Hyper-V. It
+creates six lab domain administrators and installs an RDS session host and
+Hyper-V and Failover Clustering management tools on STORAGE01.
 It also configures the STORAGE01 iSCSI target and persistent connections from
 both hosts, plus an ISO share with installer downloads. Shared-LUN
 initialization and the failover cluster are exercises.

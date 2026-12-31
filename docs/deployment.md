@@ -24,7 +24,8 @@ and reconcile such changes separately.
 
 `azd up` and `azd provision` can create billable resources. The post-provision
 hook attempts forest creation, DNS configuration, domain joins for HV01,
-HV02 and STORAGE01, Hyper-V installation on the hosts, and iSCSI setup. It
+HV02 and STORAGE01, participant account creation, RDS and management tools on
+STORAGE01, Hyper-V installation on the hosts, and iSCSI setup. It
 prepares STORAGE01's single matching empty data disk, configures the target
 for HV01/HV02, and connects persistent iSCSI sessions from both hosts. It
 then creates `C:\ISO` and `\\STORAGE01\ISO` and downloads the installer ISOs.
@@ -35,6 +36,11 @@ but has not been validated end to end on Azure. Successful completion means
 the selected stages completed, not that the optional overlay, persistent
 reservations or cluster work. Validate the entire workflow before an event.
 `azd deploy` does not run `postprovision` and is not a substitute.
+
+The post-provision hook also runs for existing labs. It can add Domain Admin
+accounts and install RDS on STORAGE01, including restarting it and interrupting
+storage and existing sessions. Plan this separately before rerunning an
+existing environment.
 
 The exercise scripts are not a complete automated installation procedure.
 You need prepared guest disk images and a validated endpoint underlay.
@@ -101,14 +107,41 @@ accounts. Links are not created automatically and do not contain credentials;
 delete them after use. See Microsoft's
 [shareable-link instructions](https://learn.microsoft.com/en-us/azure/bastion/shareable-link).
 RDP and SSH require enabled guest services, appropriate guest firewall rules
-and account permissions. Bastion does not change Windows Server's two
-simultaneous administrative RDP sessions; additional sessions require a
-properly licensed Remote Desktop Services deployment.
+and account permissions. STORAGE01's Remote Desktop Session Host supports
+multiple user sessions; Bastion itself does not change Windows session limits.
 
 For VMConnect from Hyper-V Manager on STORAGE01, the host NSGs allow TCP 2179
 from STORAGE01's private IP to HV01 and HV02. Verify the Windows host firewall,
 account permissions and live connectivity separately. On STORAGE01, run
 `Test-NetConnection HV01 -Port 2179` and repeat for HV02.
+
+## Participant accounts and Remote Desktop Services
+
+The hook creates domain accounts `labuser01` through `labuser06` with the
+same initial password entered for `azd up` and adds them to Domain Admins.
+Sign in as, for example, `CONTOSO\labuser01` (or use the configured NetBIOS
+domain name). Domain Admins have full control of the lab, and this password
+also controls the VM and router administrators. Use a unique password for
+each team and only provide it to trusted participants in isolated, disposable
+labs. Distribute credentials securely.
+
+The hook refuses to adopt existing accounts with the same names unless they
+carry the lab participant marker and are enabled. Reruns do not reset existing
+accounts' passwords; changing the deployment password will not update them.
+Resolve account conflicts and password changes explicitly before the event.
+
+STORAGE01 receives the RD Session Host role, Hyper-V Manager and PowerShell
+tools, and Failover Cluster Manager and PowerShell tools; it does not receive
+the Hyper-V or Failover Clustering server roles. RDS can require a restart.
+Test six simultaneous sessions and management connectivity before the event;
+STORAGE01 also serves iSCSI and its default 2-vCPU, 8-GiB size may need
+increasing.
+
+The hook does not configure an RD licensing server or install RDS CALs. A new
+session host has a 120-day technical grace period without a licensing server;
+this is not a guarantee of license-free use. Confirm applicable licensing
+with your licensing contact before the event. See
+[RDS CAL guidance](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/rds-client-access-license).
 
 ## ISO share
 

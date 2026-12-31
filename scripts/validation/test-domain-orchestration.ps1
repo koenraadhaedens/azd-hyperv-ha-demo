@@ -32,6 +32,8 @@ $global:NestedHvDomainTest = @{
     joined = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false }
     joinReady = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false }
     hyperv = @{ HV01 = $false; HV02 = $false }
+    usersConfigured = $false
+    rdsReady = $true
     pending = @{}
     imageMode = ''
     iscsiHosts = [System.Collections.Generic.List[string]]::new()
@@ -118,6 +120,10 @@ function az {
                 $global:NestedHvDomainTest.hyperv[$name] = $true
                 $global:NestedHvDomainTest.pending.Remove($name)
             }
+            elseif ($global:NestedHvDomainTest.pending[$name] -eq 'rds') {
+                $global:NestedHvDomainTest.rdsReady = $true
+                $global:NestedHvDomainTest.pending.Remove($name)
+            }
             else { $global:NestedHvDomainTest.members[$name] = $true }
             return
         }
@@ -202,6 +208,18 @@ function Invoke-WebRequest {
                 throw 'Domain join must use the configured account and a protected password.'
             }
             $kind = 'join'
+        }
+        elseif ($source -match 'NESTED_HV_LAB_USERS_READY') {
+            if ($vm -ne 'DC01' -or @($request.properties.protectedParameters | Where-Object {
+                $_.name -eq 'LabPassword' -and $_.value -eq 'fake-protected-value'
+            }).Count -ne 1 -or @($request.properties.parameters | Where-Object name -eq 'LabPassword').Count) {
+                throw 'Participant accounts must be created on DC01 with a protected password.'
+            }
+            $kind = 'lab-users'
+        }
+        elseif ($source -match 'NESTED_HV_RDS_REBOOT') {
+            if ($vm -ne 'STORAGE01') { throw 'RDS must be configured on STORAGE01.' }
+            $kind = 'rds'
         }
         elseif ($source -match 'NESTED_HV_HYPERV_REBOOT') { $kind = 'hyperv' }
         elseif ($source -match 'NESTED_HV_ISCSI_DISK_READY') {
@@ -313,7 +331,23 @@ function Invoke-WebRequest {
                 'NESTED_HV_HYPERV_REBOOT'
             }
         }
+        'lab-users' {
+            if (@($global:NestedHvDomainTest.joinReady.Values | Where-Object { -not $_ }).Count) {
+                throw 'Lab users were configured before domain members were ready.'
+            }
+            $global:NestedHvDomainTest.usersConfigured = $true
+            'NESTED_HV_LAB_USERS_READY'
+        }
+        'rds' {
+            if (-not $global:NestedHvDomainTest.usersConfigured) { throw 'RDS ran before lab users were configured.' }
+            if ($global:NestedHvDomainTest.rdsReady) { 'NESTED_HV_RDS_READY' }
+            else {
+                $global:NestedHvDomainTest.pending[$entry.vm] = 'rds'
+                'NESTED_HV_RDS_REBOOT'
+            }
+        }
         'iscsi-disk' {
+            if (-not $global:NestedHvDomainTest.rdsReady) { throw 'Storage setup ran before RDS was ready.' }
             $global:NestedHvDomainTest.iscsiDiskConfigured = $true
             'NESTED_HV_ISCSI_DISK_READY=test-disk-unique-id'
         }
@@ -434,11 +468,20 @@ try {
         $global:NestedHvDomainTest.restarts.Count -ne 6 -or
         @($global:NestedHvDomainTest.joined.Values | Where-Object { -not $_ }).Count -or
         @($global:NestedHvDomainTest.hyperv.Values | Where-Object { -not $_ }).Count -or
+        -not $global:NestedHvDomainTest.usersConfigured -or
         -not $global:NestedHvDomainTest.iscsiDiskConfigured -or
         -not $global:NestedHvDomainTest.iscsiTargetConfigured -or
         -not $global:NestedHvDomainTest.isoConfigured -or
         ((@($global:NestedHvDomainTest.iscsiHosts | Sort-Object -Unique) -join ',') -ne 'HV01,HV02')) {
         throw 'Preconfigured VNet DNS and complete iSCSI setup did not preserve the expected orchestration.'
+    }
+    $global:NestedHvDomainTest.restarts.Clear()
+    $global:NestedHvDomainTest.rdsReady = $false
+    Invoke-TestOrchestrator
+    if (-not $global:NestedHvDomainTest.rdsReady -or
+        $global:NestedHvDomainTest.restarts.Count -ne 1 -or
+        $global:NestedHvDomainTest.restarts[0] -ne 'STORAGE01') {
+        throw 'RDS installation did not restart STORAGE01 and resume.'
     }
     & {
         function Get-NetRoute { [pscustomobject]@{ RouteMetric = 1; InterfaceMetric = 1; InterfaceIndex = 2 } }

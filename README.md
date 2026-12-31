@@ -37,8 +37,9 @@ must verify the required functionality in their own environment.
   Automated provisioning, guest mobility and native Azure workload routing
   require independent validation. See [networking](docs/networking.md).
 * The post-provision hook attempts to promote DC01 into `contoso.local`,
-  configure DNS, join the three Windows members and install Hyper-V on the
-  hosts. It also prepares `\\STORAGE01\ISO` with Windows Server 2025 evaluation
+  configure DNS, join the three Windows members, create six lab domain
+  administrators, install RDS and management tools on STORAGE01, and install
+  Hyper-V on the hosts. It also prepares `\\STORAGE01\ISO` with Windows Server 2025 evaluation
   and Ubuntu Server 26.04.1 LTS installation ISOs. New VNets use DC01 for DNS
   from creation, so resolution through DC01
   is unavailable until it is ready. A successful hook does not validate the
@@ -70,7 +71,12 @@ When prompted for the environment name, enter a **unique team identifier**
 such as `hackathon-team1`; the resource group is `rg-hackathon-team1`.
 Choose the subscription and location and enter a unique password when
 prompted. Both Windows and Linux administrator usernames are `adminuser`.
-Record the password securely. Multiple teams can reuse the IP ranges in separate,
+The domain accounts `labuser01` through `labuser06` use that same initial
+password and have Domain Admin rights in their team's lab. Sharing this password
+also gives participants the VM and router administrator password; use only
+disposable, isolated labs with trusted participants. Record it securely and
+use a different password for each team. Confirm RDS licensing before the event.
+Multiple teams can reuse the IP ranges in separate,
 unpeered VNets. Agree on unique names across the entire subscription: the
 same name refers to the same lab, not a second copy.
 New optional Linux proof VMs also use `adminuser` and this password for console

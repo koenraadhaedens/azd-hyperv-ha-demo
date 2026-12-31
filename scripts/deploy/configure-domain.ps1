@@ -256,6 +256,31 @@ try {
     $joinPassword = $null
 }
 
+$usersScript = Get-Content -LiteralPath (Join-Path $domainScripts 'configure-lab-users.ps1') -Raw
+$labPassword = Get-AzdParameter -Name 'ADMIN_PASSWORD' -ParameterName 'adminPassword'
+try {
+    $output = Invoke-Guest -VmName 'DC01' -Script $usersScript `
+        -ProtectedParameters @{ LabPassword = $labPassword }
+} finally {
+    $labPassword = $null
+}
+if (-not (Test-Marker -Output $output -Marker 'NESTED_HV_LAB_USERS_READY')) {
+    throw 'Lab participant account configuration did not complete.'
+}
+
+$rdsScript = Get-Content -LiteralPath (Join-Path $storageScripts 'configure-rds.ps1') -Raw
+$rdsReady = $false
+for ($attempt = 0; $attempt -lt 4; $attempt++) {
+    Wait-VmAgent -VmName 'STORAGE01'
+    $output = Invoke-Guest -VmName 'STORAGE01' -Script $rdsScript -TimeoutSeconds 1800
+    if (Test-Marker -Output $output -Marker 'NESTED_HV_RDS_READY') { $rdsReady = $true; break }
+    if (-not (Test-Marker -Output $output -Marker 'NESTED_HV_RDS_REBOOT')) {
+        throw 'STORAGE01 RDS setup returned an unexpected result.'
+    }
+    Invoke-LabVmRestart -VmName 'STORAGE01'
+}
+if (-not $rdsReady) { throw 'STORAGE01 RDS setup did not complete after repeated restarts.' }
+
 $hypervScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\hyperv\install-hyperv.ps1') -Raw
 foreach ($vm in @('HV01', 'HV02')) {
     Write-Output "Installing Hyper-V on $vm."
