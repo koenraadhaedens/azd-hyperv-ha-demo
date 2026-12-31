@@ -9,7 +9,8 @@ $env:AZURE_ENV_NAME = 'test'
 $global:VnetTest = @{
     groupExists = $true; groupOwned = $true; mode = ''; failList = $false
     missingVm = $false; conflictingNsg = $false; unrelatedResource = $false
-    storageIp = '10.10.1.10'; vmconnectRule = 'missing'
+    storageIp = '10.10.1.10'; storageName = 'JUMPSTOR01'; savedStorage = ''; bothStorage = $false
+    vmconnectRule = 'missing'
     locationMissing = $false; savedLocation = ''; checkedGroup = ''
     vnets = @(@{
         name = 'vnet-lab'; location = 'eastus2'
@@ -36,6 +37,10 @@ function azd {
     }
     if ($args[0] -eq 'env' -and $args[1] -eq 'set' -and $args[2] -eq 'NESTED_VNET_MODE') {
         $global:VnetTest.mode = $args[3]
+        return
+    }
+    if ($args[0] -eq 'env' -and $args[1] -eq 'set' -and $args[2] -eq 'NESTED_STORAGE_VM_NAME') {
+        $global:VnetTest.savedStorage = $args[3]
         return
     }
     if ($args[0] -eq 'env' -and $args[1] -eq 'set' -and $args[2] -eq 'AZURE_LOCATION') {
@@ -65,8 +70,9 @@ function az {
         return ConvertTo-Json -InputObject @($global:VnetTest.vnets) -Depth 8 -Compress
     }
     if ($args[0] -eq 'vm' -and $args[1] -eq 'list') {
-        $names = @('DC01', 'HV01', 'HV02', 'STORAGE01', 'ROUTER01')
-        if ($global:VnetTest.missingVm) { $names = @($names | Where-Object { $_ -ne 'STORAGE01' }) }
+        $names = @('DC01', 'HV01', 'HV02', $global:VnetTest.storageName, 'ROUTER01')
+        if ($global:VnetTest.bothStorage) { $names += 'STORAGE01' }
+        if ($global:VnetTest.missingVm) { $names = @($names | Where-Object { $_ -ne $global:VnetTest.storageName }) }
         return ConvertTo-Json -InputObject @($names | ForEach-Object {
             @{ name = $_; location = 'eastus2'
                tags = @{ 'azd-env-name' = 'test'; purpose = 'experimental-nested-hyperv' } }
@@ -77,7 +83,7 @@ function az {
         $ip = switch ($name) {
             'HV01' { '10.10.0.11' }
             'HV02' { '10.10.0.12' }
-            'STORAGE01' { $global:VnetTest.storageIp }
+            { $_ -in 'JUMPSTOR01', 'STORAGE01' } { $global:VnetTest.storageIp }
             default { throw "Unexpected NIC $name." }
         }
         return ConvertTo-Json -InputObject @{
@@ -122,9 +128,20 @@ function Expect-Failure {
 }
 try {
     & $script | Out-Null
-    if ($global:VnetTest.mode -ne 'existing') { throw 'Existing lab was not selected for preservation.' }
+    if ($global:VnetTest.mode -ne 'existing' -or $global:VnetTest.savedStorage -ne 'JUMPSTOR01') {
+        throw 'Existing JUMPSTOR01 lab was not selected for preservation.'
+    }
+    $global:VnetTest.storageName = 'STORAGE01'
+    & $script | Out-Null
+    if ($global:VnetTest.mode -ne 'existing' -or $global:VnetTest.savedStorage -ne 'STORAGE01') {
+        throw 'Legacy STORAGE01 lab was not selected for preservation.'
+    }
+    $global:VnetTest.storageName = 'JUMPSTOR01'
+    $global:VnetTest.bothStorage = $true
+    Expect-Failure 'Ambiguous storage VMs' 'Exactly one JUMPSTOR01 or legacy STORAGE01'
+    $global:VnetTest.bothStorage = $false
     $global:VnetTest.missingVm = $true
-    Expect-Failure 'Incomplete lab' 'Required VM STORAGE01'
+    Expect-Failure 'Incomplete lab' 'Exactly one JUMPSTOR01 or legacy STORAGE01'
     $global:VnetTest.missingVm = $false
     $global:VnetTest.conflictingNsg = $true
     Expect-Failure 'Conflicting NSG priority' 'reserved VXLAN priority'
@@ -138,13 +155,13 @@ try {
     Expect-Failure 'Mismatched VMConnect rule' 'VMConnect rule does not match'
     $global:VnetTest.vmconnectRule = 'missing'
     $global:VnetTest.storageIp = '10.10.1.11'
-    Expect-Failure 'Unexpected storage address' 'STORAGE01 NIC does not match'
+    Expect-Failure 'Unexpected storage address' 'JUMPSTOR01 NIC does not match'
     $global:VnetTest.storageIp = '10.10.1.10'
     $global:VnetTest.groupExists = $false
     $global:VnetTest.locationMissing = $true
     $env:AZURE_ENV_NAME = 'team1'
     & $script | Out-Null
-    if ($global:VnetTest.mode -ne 'create' -or $global:VnetTest.checkedGroup -ne 'rg-team1' -or
+    if ($global:VnetTest.mode -ne 'create' -or $global:VnetTest.savedStorage -ne 'JUMPSTOR01' -or $global:VnetTest.checkedGroup -ne 'rg-team1' -or
         $global:VnetTest.savedLocation) { throw 'A new team did not safely defer location selection.' }
     $env:AZURE_ENV_NAME = 'team2'
     & $script | Out-Null

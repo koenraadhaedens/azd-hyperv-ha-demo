@@ -73,7 +73,7 @@ $hosts = @($template.variables.windowsMachines | Where-Object name -in @('HV01',
 if ($hosts.Count -ne 2 -or @($hosts | Where-Object image -ne '2025-datacenter-core-g2').Count) {
     throw 'Both Hyper-V hosts must use the Gen2 Server Core image.'
 }
-foreach ($name in @('DC01', 'HV01', 'HV02', 'STORAGE01')) {
+foreach ($name in @('DC01', 'HV01', 'HV02', 'JUMPSTOR01')) {
     if (@($template.variables.windowsMachines | Where-Object name -eq $name).Count -ne 1) {
         throw "Expected exactly one $name in the VM configuration."
     }
@@ -125,11 +125,11 @@ if ($windowsNsg.Count -ne 1 -or $rdp.Count -ne 1) {
 $iscsiPeers = $windowsModule[0].properties.parameters.iscsiPeerIps
 $generalTcp = @($windowsNsg.properties.securityRules | Where-Object name -eq 'lab-tcp')
 if ($iscsiRules.Count -ne 1 -or
-    $iscsiPeers -notlike "*STORAGE01*" -or
+    $iscsiPeers -notlike "*JUMPSTOR01*" -or
     $iscsiPeers -notlike "*parameters('hostOneIp')*" -or
     $iscsiPeers -notlike "*parameters('hostTwoIp')*" -or
     $generalTcp[0].properties.destinationPortRanges -contains '3260') {
-    throw 'Only the two Hyper-V hosts may reach STORAGE01 on iSCSI TCP 3260.'
+    throw 'Only the two Hyper-V hosts may reach JUMPSTOR01 on iSCSI TCP 3260.'
 }
 $vxlanPeers = $windowsModule[0].properties.parameters.vxlanPeerIps
 $expectedVxlanPeers = "[if(equals(variables('windowsMachines')[copyIndex()].name, 'HV01'), createObject('value', createArray(parameters('hostTwoIp'), parameters('routerIp'))), if(equals(variables('windowsMachines')[copyIndex()].name, 'HV02'), createObject('value', createArray(parameters('hostOneIp'), parameters('routerIp'))), createObject('value', createArray())))]"
@@ -207,7 +207,7 @@ $vmconnectRule = @($vmconnectResources | Where-Object {
 })
 if ($vmconnectResources.Count -ne 1 -or $vmconnectRule.Count -ne 1 -or
     '2179' -in $generalTcp[0].properties.destinationPortRanges) {
-    throw 'VMConnect TCP 2179 must be allowed only from STORAGE01 to each host.'
+    throw 'VMConnect TCP 2179 must be allowed only from JUMPSTOR01 to each host.'
 }
 $dnsPrefix = $windowsModule[0].properties.parameters.dnsClientPrefix
 $expectedDnsPrefix = "[if(equals(variables('windowsMachines')[copyIndex()].name, 'DC01'), createObject('value', parameters('vnetPrefix')), createObject('value', ''))]"

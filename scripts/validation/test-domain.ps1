@@ -2,7 +2,8 @@
 param(
     [string] $DomainName = 'contoso.local',
     [string] $DcIp = '10.10.0.10',
-    [string] $ExternalName = 'www.microsoft.com'
+    [string] $ExternalName = 'www.microsoft.com',
+    [string] $StorageHost = 'JUMPSTOR01'
 )
 $ErrorActionPreference = 'Stop'
 $computer = Get-CimInstance Win32_ComputerSystem
@@ -18,7 +19,7 @@ if ($dnsServers.Count -ne 1 -or $dnsServers[0] -ne $DcIp) {
 }
 Resolve-DnsName -Server $DcIp -Name "_ldap._tcp.dc._msdcs.$DomainName" -Type SRV -ErrorAction Stop | Out-Null
 Resolve-DnsName -Server $DcIp -Name $ExternalName -Type A -ErrorAction Stop | Out-Null
-foreach ($name in @('DC01', 'HV01', 'HV02', 'STORAGE01', 'ROUTER01')) {
+foreach ($name in @('DC01', 'HV01', 'HV02', $StorageHost, 'ROUTER01')) {
     $record = Resolve-DnsName -Server $DcIp -Name "$name.$DomainName" -Type A -ErrorAction Stop |
         Where-Object Type -eq 'A' | Select-Object -First 1
     if (-not $record) { throw "No A record for $name." }

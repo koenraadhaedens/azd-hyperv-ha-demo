@@ -18,7 +18,7 @@ $global:NestedHvDomainTest = @{
     failForest = $false
     failJoin = $false
     failSecure = $false
-    secureDelays = @{ HV01 = 0; HV02 = 1; STORAGE01 = 0 }
+    secureDelays = @{ HV01 = 0; HV02 = 1; JUMPSTOR01 = 0 }
     stuckDns = $false
     jobs = [System.Collections.Generic.List[object]]::new()
     realJobs = $false
@@ -27,10 +27,10 @@ $global:NestedHvDomainTest = @{
     transientUsed = $false
     runs = @{}
     restarts = [System.Collections.Generic.List[string]]::new()
-    members = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false; ROUTER01 = $false }
-    memberDnsChecked = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false; ROUTER01 = $false }
-    joined = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false }
-    joinReady = @{ HV01 = $false; HV02 = $false; STORAGE01 = $false }
+    members = @{ HV01 = $false; HV02 = $false; JUMPSTOR01 = $false; ROUTER01 = $false }
+    memberDnsChecked = @{ HV01 = $false; HV02 = $false; JUMPSTOR01 = $false; ROUTER01 = $false }
+    joined = @{ HV01 = $false; HV02 = $false; JUMPSTOR01 = $false }
+    joinReady = @{ HV01 = $false; HV02 = $false; JUMPSTOR01 = $false }
     hyperv = @{ HV01 = $false; HV02 = $false }
     usersConfigured = $false
     rdsReady = $true
@@ -43,6 +43,7 @@ $global:NestedHvDomainTest = @{
     configMode = $true
     configMissing = $false
     mode = 'create'
+    storageName = 'JUMPSTOR01'
     legacyConfigUser = ''
     legacyConfigFailure = $false
     expectedJoinUser = 'CONTOSO\adminuser'
@@ -89,6 +90,7 @@ function azd {
             'AZURE_SUBSCRIPTION_ID' { return 'test-subscription' }
             'AZURE_LOCATION' { return 'eastus2' }
             'NESTED_VNET_MODE' { return $global:NestedHvDomainTest.mode }
+            'NESTED_STORAGE_VM_NAME' { return $global:NestedHvDomainTest.storageName }
             'WINDOWS_ADMIN_USER' { return 'adminuser' }
             default { throw 'Unexpected azd setting.' }
         }
@@ -131,14 +133,20 @@ function az {
             $ip = switch ($name) {
                 'nic-DC01' { '10.10.0.10' }
                 'nic-router01' { '10.10.1.20' }
-                'nic-STORAGE01' { '10.10.1.10' }
+                { $_ -in 'nic-JUMPSTOR01', 'nic-STORAGE01' } {
+                    if ($name -ne "nic-$($global:NestedHvDomainTest.storageName)") { throw 'Incorrect storage NIC queried.' }
+                    '10.10.1.10'
+                }
                 'nic-HV01' { '10.10.0.11' }
                 'nic-HV02' { '10.10.0.12' }
                 default { throw "Unexpected network interface: $name" }
             }
             @{ ipConfigurations = @(@{ privateIPAddress = $ip }) }
         }
-        'vm show' { @{ storageProfile = @{ dataDisks = @(@{ diskSizeGb = 160 }) } } }
+        'vm show' {
+            if ($name -ne $global:NestedHvDomainTest.storageName) { throw 'Incorrect storage VM queried.' }
+            @{ storageProfile = @{ dataDisks = @(@{ diskSizeGb = 160 }) } }
+        }
         'network vnet' {
             if ($args[2] -eq 'subnet') {
                 $prefix = if ($name -eq 'management') { '10.10.0.0/24' } else { '10.10.1.0/24' }
@@ -218,21 +226,21 @@ function Invoke-WebRequest {
             $kind = 'lab-users'
         }
         elseif ($source -match 'NESTED_HV_RDS_REBOOT') {
-            if ($vm -ne 'STORAGE01') { throw 'RDS must be configured on STORAGE01.' }
+            if ($vm -ne $global:NestedHvDomainTest.storageName) { throw 'RDS must be configured on the storage VM.' }
             $kind = 'rds'
         }
         elseif ($source -match 'NESTED_HV_HYPERV_REBOOT') { $kind = 'hyperv' }
         elseif ($source -match 'NESTED_HV_ISCSI_DISK_READY') {
             $size = @($request.properties.parameters | Where-Object name -eq 'ExpectedSizeGiB')
-            if ($vm -ne 'STORAGE01' -or $size.Count -ne 1 -or $size[0].value -ne '160') {
-                throw 'Storage disk preparation must target STORAGE01 using its attached disk size.'
+            if ($vm -ne $global:NestedHvDomainTest.storageName -or $size.Count -ne 1 -or $size[0].value -ne '160') {
+                throw 'Storage disk preparation must target JUMPSTOR01 using its attached disk size.'
             }
             $kind = 'iscsi-disk'
         }
         elseif ($source -match 'NESTED_HV_ISCSI_TARGET_IQN=') {
             $ipOne = @($request.properties.parameters | Where-Object name -eq 'InitiatorIp1')
             $ipTwo = @($request.properties.parameters | Where-Object name -eq 'InitiatorIp2')
-            if ($vm -ne 'STORAGE01' -or $ipOne.Count -ne 1 -or $ipOne[0].value -ne '10.10.0.11' -or
+            if ($vm -ne $global:NestedHvDomainTest.storageName -or $ipOne.Count -ne 1 -or $ipOne[0].value -ne '10.10.0.11' -or
                 $ipTwo.Count -ne 1 -or $ipTwo[0].value -ne '10.10.0.12') {
                 throw 'The target must be restricted to HV01 and HV02.'
             }
@@ -244,18 +252,18 @@ function Invoke-WebRequest {
             if ($vm -notin @('HV01', 'HV02') -or $targetIp.Count -ne 1 -or
                 $targetIp[0].value -ne '10.10.1.10' -or $targetIqn.Count -ne 1 -or
                 $targetIqn[0].value -ne 'iqn.2026-01.local.contoso:hvcluster') {
-                throw 'Both hosts must connect to the configured STORAGE01 target.'
+                throw 'Both hosts must connect to the configured JUMPSTOR01 target.'
             }
             $kind = 'iscsi-initiator'
         }
         elseif ($source -match 'NESTED_HV_ISO_SHARE_READY') {
             $parameters = @{}
             foreach ($item in $request.properties.parameters) { $parameters[$item.name] = $item.value }
-            if ($vm -ne 'STORAGE01' -or $parameters.DomainUsersAccount -ne 'CONTOSO\Domain Users' -or
+            if ($vm -ne $global:NestedHvDomainTest.storageName -or $parameters.DomainUsersAccount -ne 'CONTOSO\Domain Users' -or
                 $parameters.HostOneAccount -ne 'CONTOSO\HV01$' -or $parameters.HostTwoAccount -ne 'CONTOSO\HV02$' -or
                 $parameters.HostOneIp -ne '10.10.0.11' -or $parameters.HostTwoIp -ne '10.10.0.12' -or
                 $parameters.DcIp -ne '10.10.0.10' -or $request.properties.timeoutInSeconds -ne 25200) {
-                throw 'ISO setup must run on STORAGE01 for the intended domain and lab peers.'
+                throw 'ISO setup must run on JUMPSTOR01 for the intended domain and lab peers.'
             }
             $kind = 'iso-share'
         }
@@ -458,7 +466,7 @@ function Invoke-TestOrchestrator {
 
 try {
     $global:NestedHvDomainTest.dnsUpdated = $true
-    foreach ($vm in @('HV01', 'HV02', 'STORAGE01', 'ROUTER01')) {
+    foreach ($vm in @('HV01', 'HV02', 'JUMPSTOR01', 'ROUTER01')) {
         $global:NestedHvDomainTest.members[$vm] = $true
     }
     Invoke-TestOrchestrator
@@ -480,9 +488,27 @@ try {
     Invoke-TestOrchestrator
     if (-not $global:NestedHvDomainTest.rdsReady -or
         $global:NestedHvDomainTest.restarts.Count -ne 1 -or
-        $global:NestedHvDomainTest.restarts[0] -ne 'STORAGE01') {
-        throw 'RDS installation did not restart STORAGE01 and resume.'
+        $global:NestedHvDomainTest.restarts[0] -ne 'JUMPSTOR01') {
+        throw 'RDS installation did not restart JUMPSTOR01 and resume.'
     }
+    $global:NestedHvDomainTest.storageName = 'STORAGE01'
+    try {
+        Invoke-TestOrchestrator
+        throw 'A legacy storage name was accepted for a new lab.'
+    } catch {
+        if ($_.Exception.Message -notlike '*storage VM name is invalid*') { throw }
+    }
+    $global:NestedHvDomainTest.mode = 'existing'
+    foreach ($table in @('secureDelays', 'members', 'memberDnsChecked', 'joined', 'joinReady')) {
+        $entries = $global:NestedHvDomainTest[$table]
+        $entries['STORAGE01'] = $entries['JUMPSTOR01']
+    }
+    Invoke-TestOrchestrator
+    foreach ($table in @('secureDelays', 'members', 'memberDnsChecked', 'joined', 'joinReady')) {
+        $global:NestedHvDomainTest[$table].Remove('STORAGE01')
+    }
+    $global:NestedHvDomainTest.mode = 'create'
+    $global:NestedHvDomainTest.storageName = 'JUMPSTOR01'
     & {
         function Get-NetRoute { [pscustomobject]@{ RouteMetric = 1; InterfaceMetric = 1; InterfaceIndex = 2 } }
         function Get-DnsClientServerAddress { [pscustomobject]@{ ServerAddresses = @($script:dnsServer) } }
@@ -495,7 +521,7 @@ try {
         try {
             $global:NestedHvDomainTest.barrier = $barrier
             $global:NestedHvDomainTest.realJobs = $true
-            foreach ($vm in @('HV01', 'HV02', 'STORAGE01')) { $global:NestedHvDomainTest.joinReady[$vm] = $false }
+            foreach ($vm in @('HV01', 'HV02', 'JUMPSTOR01')) { $global:NestedHvDomainTest.joinReady[$vm] = $false }
             Invoke-TestOrchestrator
             if (@(Get-ChildItem -LiteralPath $barrier -Filter '*.ready').Count -ne 3 -or
                 @($global:NestedHvDomainTest.joinReady.Values | Where-Object { -not $_ }).Count) {
@@ -533,11 +559,11 @@ try {
     $global:NestedHvDomainTest.forestReady = $false
     $global:NestedHvDomainTest.dcReadyChecks = 0
     $global:NestedHvDomainTest.restarts.Clear()
-    foreach ($vm in @('HV01', 'HV02', 'STORAGE01', 'ROUTER01')) {
+    foreach ($vm in @('HV01', 'HV02', 'JUMPSTOR01', 'ROUTER01')) {
         $global:NestedHvDomainTest.members[$vm] = $false
         $global:NestedHvDomainTest.memberDnsChecked[$vm] = $false
     }
-    foreach ($vm in @('HV01', 'HV02', 'STORAGE01')) {
+    foreach ($vm in @('HV01', 'HV02', 'JUMPSTOR01')) {
         $global:NestedHvDomainTest.joined[$vm] = $false
         $global:NestedHvDomainTest.joinReady[$vm] = $false
     }

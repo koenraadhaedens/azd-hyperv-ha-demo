@@ -89,6 +89,11 @@ if ($DomainName -notmatch '^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-
 if ($AgentTimeoutSeconds -lt 60 -or $DomainTimeoutSeconds -lt 60) { throw 'Timeouts must be at least 60 seconds.' }
 $subscription = Get-AzdSetting -Name 'AZURE_SUBSCRIPTION_ID'
 $location = Get-AzdSetting -Name 'AZURE_LOCATION'
+$storageHost = Get-AzdSetting -Name 'NESTED_STORAGE_VM_NAME'
+if ($storageHost -cnotin @('JUMPSTOR01', 'STORAGE01') -or
+    ((Get-AzdSetting -Name 'NESTED_VNET_MODE') -eq 'create' -and $storageHost -cne 'JUMPSTOR01')) {
+    throw 'The verified storage VM name is invalid for this deployment; rerun preprovision.'
+}
 $password = Get-AzdParameter -Name 'ADMIN_PASSWORD' -ParameterName 'adminPassword'
 $resourceGroup = "rg-$environment"
 $managedCommand = Join-Path $PSScriptRoot 'invoke-managed-command.ps1'
@@ -99,7 +104,7 @@ $storageScripts = Join-Path $PSScriptRoot '..\storage'
 
 $dcNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-DC01')
 $routerNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-router01')
-$storageNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-STORAGE01')
+$storageNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', "nic-$storageHost")
 $hostOneNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-HV01')
 $hostTwoNic = Invoke-AzJson -Arguments @('network', 'nic', 'show', '--resource-group', $resourceGroup, '--name', 'nic-HV02')
 $dcIp = $dcNic.ipConfigurations[0].privateIPAddress
@@ -114,10 +119,10 @@ if (-not [System.Net.IPAddress]::TryParse($dcIp, [ref] $null) -or
     -not [System.Net.IPAddress]::TryParse($hostTwoIp, [ref] $null)) {
     throw 'A required lab VM has no valid private IP address.'
 }
-$storageVm = Invoke-AzJson -Arguments @('vm', 'show', '--resource-group', $resourceGroup, '--name', 'STORAGE01')
+$storageVm = Invoke-AzJson -Arguments @('vm', 'show', '--resource-group', $resourceGroup, '--name', $storageHost)
 $storageDataDisks = @($storageVm.storageProfile.dataDisks)
 if ($storageDataDisks.Count -ne 1 -or $storageDataDisks[0].diskSizeGb -lt 1) {
-    throw 'STORAGE01 must have exactly one attached data disk before iSCSI setup.'
+    throw "$storageHost must have exactly one attached data disk before iSCSI setup."
 }
 $storageDataDiskGiB = [int] $storageDataDisks[0].diskSizeGb
 $management = Invoke-AzJson -Arguments @('network', 'vnet', 'subnet', 'show', '--resource-group', $resourceGroup, '--vnet-name', 'vnet-lab', '--name', 'management')
@@ -225,7 +230,7 @@ $joinUser = '{0}\{1}' -f $NetbiosName, (Get-LabJoinUser)
 $joinPassword = Get-AzdParameter -Name 'ADMIN_PASSWORD' -ParameterName 'adminPassword'
 $jobs = @()
 try {
-    foreach ($vm in @('HV01', 'HV02', 'STORAGE01')) {
+    foreach ($vm in @('HV01', 'HV02', $storageHost)) {
         $arguments = @{
             VmName = $vm; Subscription = $subscription; ResourceGroup = $resourceGroup; Location = $location
             DomainName = $DomainName; DcIp = $dcIp; JoinUser = $joinUser; JoinPassword = $joinPassword
@@ -271,15 +276,15 @@ if (-not (Test-Marker -Output $output -Marker 'NESTED_HV_LAB_USERS_READY')) {
 $rdsScript = Get-Content -LiteralPath (Join-Path $storageScripts 'configure-rds.ps1') -Raw
 $rdsReady = $false
 for ($attempt = 0; $attempt -lt 4; $attempt++) {
-    Wait-VmAgent -VmName 'STORAGE01'
-    $output = Invoke-Guest -VmName 'STORAGE01' -Script $rdsScript -TimeoutSeconds 1800
+    Wait-VmAgent -VmName $storageHost
+    $output = Invoke-Guest -VmName $storageHost -Script $rdsScript -TimeoutSeconds 1800
     if (Test-Marker -Output $output -Marker 'NESTED_HV_RDS_READY') { $rdsReady = $true; break }
     if (-not (Test-Marker -Output $output -Marker 'NESTED_HV_RDS_REBOOT')) {
-        throw 'STORAGE01 RDS setup returned an unexpected result.'
+        throw "$storageHost RDS setup returned an unexpected result."
     }
-    Invoke-LabVmRestart -VmName 'STORAGE01'
+    Invoke-LabVmRestart -VmName $storageHost
 }
-if (-not $rdsReady) { throw 'STORAGE01 RDS setup did not complete after repeated restarts.' }
+if (-not $rdsReady) { throw "$storageHost RDS setup did not complete after repeated restarts." }
 
 $hypervScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\hyperv\install-hyperv.ps1') -Raw
 foreach ($vm in @('HV01', 'HV02')) {
@@ -297,16 +302,16 @@ foreach ($vm in @('HV01', 'HV02')) {
     if (-not $ready) { throw "Hyper-V on $vm did not become ready after repeated restarts." }
 }
 $diskSetupScript = Get-Content -LiteralPath (Join-Path $storageScripts 'configure-storage-disk.ps1') -Raw
-$output = Invoke-Guest -VmName 'STORAGE01' -Script $diskSetupScript `
+$output = Invoke-Guest -VmName $storageHost -Script $diskSetupScript `
     -Parameters @{ ExpectedSizeGiB = $storageDataDiskGiB } -TimeoutSeconds 1800
 if (@($output -split '\r?\n' | Where-Object { $_ -match '^NESTED_HV_ISCSI_DISK_READY=' }).Count -ne 1) {
-    throw 'STORAGE01 data disk preparation did not return its readiness marker.'
+    throw "$storageHost data disk preparation did not return its readiness marker."
 }
 $targetScript = Get-Content -LiteralPath (Join-Path $storageScripts 'configure-iscsi-target.ps1') -Raw
 $targetIqn = $null
 for ($attempt = 0; $attempt -lt 4; $attempt++) {
-    Wait-VmAgent -VmName 'STORAGE01'
-    $targetOutput = Invoke-Guest -VmName 'STORAGE01' -Script $targetScript -Parameters @{
+    Wait-VmAgent -VmName $storageHost
+    $targetOutput = Invoke-Guest -VmName $storageHost -Script $targetScript -Parameters @{
         InitiatorIp1 = $hostOneIp
         InitiatorIp2 = $hostTwoIp
     } -TimeoutSeconds 1800
@@ -316,12 +321,12 @@ for ($attempt = 0; $attempt -lt 4; $attempt++) {
         break
     }
     if (-not (Test-Marker -Output $targetOutput -Marker 'NESTED_HV_ISCSI_TARGET_REBOOT')) {
-        throw 'STORAGE01 iSCSI target configuration returned an unexpected result.'
+        throw "$storageHost iSCSI target configuration returned an unexpected result."
     }
-    Invoke-LabVmRestart -VmName 'STORAGE01'
+    Invoke-LabVmRestart -VmName $storageHost
 }
 if ([string]::IsNullOrWhiteSpace($targetIqn)) {
-    throw 'STORAGE01 iSCSI target setup did not complete after repeated restarts.'
+    throw "$storageHost iSCSI target setup did not complete after repeated restarts."
 }
 $initiatorScript = Get-Content -LiteralPath (Join-Path $storageScripts 'configure-iscsi-initiator.ps1') -Raw
 foreach ($vm in @('HV01', 'HV02')) {
@@ -334,7 +339,7 @@ foreach ($vm in @('HV01', 'HV02')) {
     }
 }
 $isoShareScript = Get-Content -LiteralPath (Join-Path $storageScripts 'configure-iso-share.ps1') -Raw
-$isoOutput = Invoke-Guest -VmName 'STORAGE01' -Script $isoShareScript -Parameters @{
+$isoOutput = Invoke-Guest -VmName $storageHost -Script $isoShareScript -Parameters @{
     DomainUsersAccount = "$NetbiosName\Domain Users"
     HostOneAccount = "$NetbiosName\HV01`$"
     HostTwoAccount = "$NetbiosName\HV02`$"
@@ -343,7 +348,7 @@ $isoOutput = Invoke-Guest -VmName 'STORAGE01' -Script $isoShareScript -Parameter
     DcIp = $dcIp
 } -TimeoutSeconds 25200
 if (-not (Test-Marker -Output $isoOutput -Marker 'NESTED_HV_ISO_SHARE_READY')) {
-    throw 'STORAGE01 ISO share and downloads did not complete.'
+    throw "$storageHost ISO share and downloads did not complete."
 }
 if ($presentImageSettings.Count -eq 2) {
     $overlayPassword = Get-AzdParameter -Name 'ADMIN_PASSWORD' -ParameterName 'adminPassword'

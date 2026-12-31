@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)] [string] $ResourceGroup,
     [string] $DcIp = '10.10.0.10',
     [string] $RouterIp = '10.10.1.20',
-    [string] $OverlayPrefix = '172.20.10.0/24'
+    [string] $OverlayPrefix = '172.20.10.0/24',
+    [string] $StorageHost = 'JUMPSTOR01'
 )
 $ErrorActionPreference = 'Stop'
 if (-not (Get-Command az -ErrorAction SilentlyContinue)) { throw 'Azure CLI is required.' }
@@ -15,7 +16,7 @@ function Invoke-AzJson {
 }
 $account = Invoke-AzJson -Arguments @('account', 'show')
 Write-Output "Checking subscription $($account.id), resource group $ResourceGroup."
-$machines = @('DC01', 'HV01', 'HV02', 'STORAGE01', 'ROUTER01')
+$machines = @('DC01', 'HV01', 'HV02', $StorageHost, 'ROUTER01')
 foreach ($name in $machines) {
     $vm = Invoke-AzJson -Arguments @('vm', 'show', '--resource-group', $ResourceGroup, '--name', $name)
     if ($name -in @('HV01', 'HV02')) {

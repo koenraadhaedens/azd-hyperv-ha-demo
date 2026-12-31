@@ -30,6 +30,7 @@ if ($LASTEXITCODE -ne 0 -or $exists -notin @('true', 'false')) {
     throw 'Unable to verify the resource group; refusing to choose a VNet deployment mode.'
 }
 $mode = 'create'
+$storageHost = 'JUMPSTOR01'
 if ($exists -eq 'true') {
     $groupJson = & az group show --name $group --subscription $subscription --output json
     if ($LASTEXITCODE -ne 0) { throw 'Unable to inspect the existing resource group; refusing to provision.' }
@@ -67,7 +68,12 @@ if ($exists -eq 'true') {
         $vmJson = & az vm list --resource-group $group --subscription $subscription --output json
         if ($LASTEXITCODE -ne 0) { throw 'Unable to inspect existing lab VMs; refusing to provision.' }
         $vms = @($vmJson | ConvertFrom-Json)
-        foreach ($name in @('DC01', 'HV01', 'HV02', 'STORAGE01', 'ROUTER01')) {
+        $storageVms = @($vms | Where-Object { $_.name -in @('JUMPSTOR01', 'STORAGE01') })
+        if ($storageVms.Count -ne 1) {
+            throw 'Exactly one JUMPSTOR01 or legacy STORAGE01 VM is required; refusing to provision.'
+        }
+        $storageHost = $storageVms[0].name.ToUpperInvariant()
+        foreach ($name in @('DC01', 'HV01', 'HV02', $storageHost, 'ROUTER01')) {
             $matching = @($vms | Where-Object name -eq $name)
             if ($matching.Count -ne 1 -or $matching[0].location -ne $location -or
                 $matching[0].tags.'azd-env-name' -ne $environment -or
@@ -75,13 +81,13 @@ if ($exists -eq 'true') {
                 throw "Required VM $name is missing or does not belong to this lab; refusing to provision."
             }
         }
-        $storageNicJson = & az network nic show --resource-group $group --name 'nic-STORAGE01' --subscription $subscription --output json
-        if ($LASTEXITCODE -ne 0) { throw 'Unable to inspect STORAGE01 NIC; refusing to provision.' }
+        $storageNicJson = & az network nic show --resource-group $group --name "nic-$storageHost" --subscription $subscription --output json
+        if ($LASTEXITCODE -ne 0) { throw "Unable to inspect $storageHost NIC; refusing to provision." }
         $storageNic = $storageNicJson | ConvertFrom-Json
         if (@($storageNic.ipConfigurations).Count -ne 1 -or
             $storageNic.ipConfigurations[0].privateIPAddress -ne '10.10.1.10' -or
-            $storageNic.virtualMachine.id -notlike '*/virtualMachines/STORAGE01') {
-            throw 'STORAGE01 NIC does not match the supported existing-lab topology.'
+            $storageNic.virtualMachine.id -notlike "*/virtualMachines/$storageHost") {
+            throw "$storageHost NIC does not match the supported existing-lab topology."
         }
         $hosts = @(
             @{ name = 'HV01'; ip = '10.10.0.11'; peer = '10.10.0.12' }
@@ -135,6 +141,8 @@ if ($exists -eq 'true' -and $locationWasMissing) {
     & azd env set AZURE_LOCATION $location --environment $environment
     if ($LASTEXITCODE -ne 0) { throw 'Unable to save the existing lab location.' }
 }
+& azd env set NESTED_STORAGE_VM_NAME $storageHost --environment $environment
+if ($LASTEXITCODE -ne 0) { throw 'Unable to save the verified storage VM name.' }
 & azd env set NESTED_VNET_MODE $mode --environment $environment
 if ($LASTEXITCODE -ne 0) { throw 'Unable to save the safe VNet deployment mode.' }
 Write-Output "VNet deployment mode: $mode."

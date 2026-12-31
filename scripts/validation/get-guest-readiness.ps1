@@ -21,7 +21,7 @@ switch ($computer.Name) {
         Get-WindowsFeature Hyper-V, Failover-Clustering |
             Select-Object Name, InstallState | Format-Table | Out-String | Write-Output
     }
-    'STORAGE01' {
+    { $_ -in 'JUMPSTOR01', 'STORAGE01' } {
         Get-WindowsFeature FS-iSCSITarget-Server |
             Select-Object Name, InstallState | Format-Table | Out-String | Write-Output
         Get-Disk | Select-Object Number, Size, PartitionStyle, IsBoot, IsSystem |

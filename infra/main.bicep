@@ -106,7 +106,7 @@ var windowsMachines = [
     disk: 0
   }
   {
-    name: 'STORAGE01'
+    name: 'JUMPSTOR01'
     ip: storageIp
     management: false
     size: infrastructureVmSize
@@ -129,7 +129,7 @@ module windows './modules/windows-vm.bicep' = [for machine in windowsMachines: i
     adminUser: adminUser
     adminPassword: adminPassword
     allowedPeerIps: peerIps
-    iscsiPeerIps: machine.name == 'STORAGE01' ? [hostOneIp, hostTwoIp] : []
+    iscsiPeerIps: machine.name == 'JUMPSTOR01' ? [hostOneIp, hostTwoIp] : []
     vxlanPeerIps: machine.name == 'HV01' ? [hostTwoIp, routerIp] : (machine.name == 'HV02' ? [hostOneIp, routerIp] : [])
     vxlanPort: vxlanPort
     dnsClientPrefix: machine.name == 'DC01' ? vnetPrefix : ''

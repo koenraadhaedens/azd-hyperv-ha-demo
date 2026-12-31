@@ -5,8 +5,8 @@
 Each team receives five Azure VMs in a separate resource group and VNet. The
 post-provision hook configures AD DS, DNS, domain membership and Hyper-V. It
 creates six lab domain administrators and installs an RDS session host and
-Hyper-V and Failover Clustering management tools on STORAGE01.
-It also configures the STORAGE01 iSCSI target and persistent connections from
+Hyper-V and Failover Clustering management tools on JUMPSTOR01.
+It also configures the JUMPSTOR01 iSCSI target and persistent connections from
 both hosts, plus an ISO share with installer downloads. Shared-LUN
 initialization and the failover cluster are exercises.
 Overlay configuration is optional and requires separate setup and verification.
@@ -45,7 +45,7 @@ Links must be created separately. VM NICs have no public IPs. Windows NIC
 NSGs allow Bastion RDP on TCP 3389, and the router NSG allows Bastion SSH on
 TCP 22. Verify access before the event.
 New infrastructure subnets also receive a Standard NAT Gateway and public IP
-for outbound connectivity, including STORAGE01's ISO downloads. The router's
+for outbound connectivity, including JUMPSTOR01's ISO downloads. The router's
 NSG still restricts its egress. Existing lab VNets are not modified to add NAT.
 
 The router NIC has Azure IP
@@ -56,7 +56,7 @@ use private addresses and restrict inbound sources to configured lab peers
 and management prefix; RPC dynamic port ranges remain broad for Windows
 clustering. Egress, DNS, VM Agent reachability, NSGs and host firewalls need
 live verification. No VPN or private administrator workstation is provisioned.
-Both host NIC NSGs allow TCP 2179 from STORAGE01 for VMConnect. Windows
+Both host NIC NSGs allow TCP 2179 from JUMPSTOR01 for VMConnect. Windows
 firewall rules and account permissions must also allow the connection.
 
 `HVCLUSTER01` is proposed as a distributed management name using node

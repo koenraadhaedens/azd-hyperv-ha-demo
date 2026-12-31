@@ -4,7 +4,7 @@
 
 The existing-lab path preserves the resource group, VNet, route table,
 router NSG and NIC, Windows VMs, their NICs and NSGs, ROUTER01 and Bastion.
-It declares the two targeted VXLAN security rules and the STORAGE01-to-host
+It declares the two targeted VXLAN security rules and the JUMPSTOR01-to-host
 VMConnect TCP 2179 rule on each host NSG.
 `azd provision --preview` skips preprovision and its short output does not
 necessarily show all nested changes. Review an expanded what-if before
@@ -22,13 +22,19 @@ resume a partial initial deployment with an existing VNet. Existing-mode
 deployment also does not apply changes to preserved infrastructure; inspect
 and reconcile such changes separately.
 
+New labs use JUMPSTOR01. Existing labs with STORAGE01 retain that name and
+their `\\STORAGE01\ISO` share; the preprovision check detects either name
+and refuses an ambiguous lab containing both. For manual validation of a
+legacy lab, pass `-StorageHost STORAGE01` to `test-domain.ps1`,
+`test-azure.ps1`, or `test-deployment.ps1` as applicable.
+
 `azd up` and `azd provision` can create billable resources. The post-provision
 hook attempts forest creation, DNS configuration, domain joins for HV01,
-HV02 and STORAGE01, participant account creation, RDS and management tools on
-STORAGE01, Hyper-V installation on the hosts, and iSCSI setup. It
-prepares STORAGE01's single matching empty data disk, configures the target
+HV02 and JUMPSTOR01, participant account creation, RDS and management tools on
+JUMPSTOR01, Hyper-V installation on the hosts, and iSCSI setup. It
+prepares JUMPSTOR01's single matching empty data disk, configures the target
 for HV01/HV02, and connects persistent iSCSI sessions from both hosts. It
-then creates `C:\ISO` and `\\STORAGE01\ISO` and downloads the installer ISOs.
+then creates `C:\ISO` and `\\JUMPSTOR01\ISO` and downloads the installer ISOs.
 Failover Clustering feature installation, shared-LUN initialization and
 cluster creation remain exercises.
 An opt-in overlay orchestration is available,
@@ -38,7 +44,7 @@ reservations or cluster work. Validate the entire workflow before an event.
 `azd deploy` does not run `postprovision` and is not a substitute.
 
 The post-provision hook also runs for existing labs. It can add Domain Admin
-accounts and install RDS on STORAGE01, including restarting it and interrupting
+accounts and install RDS on the existing storage VM, including restarting it and interrupting
 storage and existing sessions. Plan this separately before rerunning an
 existing environment.
 
@@ -99,7 +105,7 @@ Azure's [upgrade guidance](https://learn.microsoft.com/en-us/azure/bastion/upgra
 first. An upgrade can interrupt sessions, incurs additional charges, and
 cannot be downgraded without recreating Bastion.
 
-After deployment, an administrator creates a link for STORAGE01 under the
+After deployment, an administrator creates a link for JUMPSTOR01 under the
 Bastion resource's **Shareable links** page and sets an expiration time. Send
 the link and Windows credentials securely to the team. Participants open the
 link in a browser and sign in to the VM without Azure portal or Entra ID
@@ -107,12 +113,12 @@ accounts. Links are not created automatically and do not contain credentials;
 delete them after use. See Microsoft's
 [shareable-link instructions](https://learn.microsoft.com/en-us/azure/bastion/shareable-link).
 RDP and SSH require enabled guest services, appropriate guest firewall rules
-and account permissions. STORAGE01's Remote Desktop Session Host supports
+and account permissions. JUMPSTOR01's Remote Desktop Session Host supports
 multiple user sessions; Bastion itself does not change Windows session limits.
 
-For VMConnect from Hyper-V Manager on STORAGE01, the host NSGs allow TCP 2179
-from STORAGE01's private IP to HV01 and HV02. Verify the Windows host firewall,
-account permissions and live connectivity separately. On STORAGE01, run
+For VMConnect from Hyper-V Manager on JUMPSTOR01, the host NSGs allow TCP 2179
+from JUMPSTOR01's private IP to HV01 and HV02. Verify the Windows host firewall,
+account permissions and live connectivity separately. On JUMPSTOR01, run
 `Test-NetConnection HV01 -Port 2179` and repeat for HV02.
 
 ## Participant accounts and Remote Desktop Services
@@ -130,11 +136,11 @@ carry the lab participant marker and are enabled. Reruns do not reset existing
 accounts' passwords; changing the deployment password will not update them.
 Resolve account conflicts and password changes explicitly before the event.
 
-STORAGE01 receives the RD Session Host role, Hyper-V Manager and PowerShell
+JUMPSTOR01 receives the RD Session Host role, Hyper-V Manager and PowerShell
 tools, and Failover Cluster Manager and PowerShell tools; it does not receive
 the Hyper-V or Failover Clustering server roles. RDS can require a restart.
 Test six simultaneous sessions and management connectivity before the event;
-STORAGE01 also serves iSCSI and its default 2-vCPU, 8-GiB size may need
+JUMPSTOR01 also serves iSCSI and its default 2-vCPU, 8-GiB size may need
 increasing.
 
 The hook does not configure an RD licensing server or install RDS CALs. A new
@@ -145,8 +151,8 @@ with your licensing contact before the event. See
 
 ## ISO share
 
-The post-provision hook creates `C:\ISO` on STORAGE01 and shares it as
-`\\STORAGE01\ISO`. Domain Users and the HV01/HV02 computer accounts have read
+The post-provision hook creates `C:\ISO` on JUMPSTOR01 and shares it as
+`\\JUMPSTOR01\ISO`. Domain Users and the HV01/HV02 computer accounts have read
 access; local administrators have full access, and SYSTEM has NTFS full
 access. The share firewall rule permits TCP 445 from DC01 and both Hyper-V
 hosts; Azure NSGs also restrict inbound sources. Other clients need separately
@@ -163,7 +169,7 @@ checked for its expected size and ISO signature, not a publisher checksum.
 
 Existing matching files are reused; mismatched files, permissions or shares
 cause an explicit failure instead of being overwritten. Allow sufficient
-free space on STORAGE01's C: drive and time for the downloads. Existing labs
+free space on JUMPSTOR01's C: drive and time for the downloads. Existing labs
 do not automatically receive the new NAT Gateway; provide and verify an
 approved outbound path before rerunning the post-provision hook.
 
@@ -322,7 +328,7 @@ The automated stage never uninstalls an existing cluster feature.
 Follow [networking](networking.md) and complete its live tests before cluster
 work.
 After `azd up`, verify the persistent iSCSI sessions and compare the disk
-unique IDs on HV01 and HV02. The bootstrap only formats STORAGE01's single
+unique IDs on HV01 and HV02. The bootstrap only formats JUMPSTOR01's single
 non-system disk whose size matches its attached Azure data disk; it refuses
 ambiguous or already-initialized disks that do not match the expected volume.
 Take the shared LUN offline on HV02 before running

@@ -19,7 +19,7 @@ must verify the required functionality in their own environment.
 ## Lab components
 
 * [Subscription-scoped Bicep](infra/main.bicep) models private DC01, HV01,
-  HV02, STORAGE01 and ROUTER01 VMs, a storage data disk, VNet, UDR and NSGs.
+  HV02, JUMPSTOR01 and ROUTER01 VMs, a storage data disk, VNet, UDR and NSGs.
   Windows and Linux VMs share one secure administrator password parameter;
   the router uses username/password SSH without provisioning a public key.
   The VMs have no public IPs; Bastion and the infrastructure subnet's NAT
@@ -38,8 +38,8 @@ must verify the required functionality in their own environment.
   require independent validation. See [networking](docs/networking.md).
 * The post-provision hook attempts to promote DC01 into `contoso.local`,
   configure DNS, join the three Windows members, create six lab domain
-  administrators, install RDS and management tools on STORAGE01, and install
-  Hyper-V on the hosts. It also prepares `\\STORAGE01\ISO` with Windows Server 2025 evaluation
+  administrators, install RDS and management tools on JUMPSTOR01, and install
+  Hyper-V on the hosts. It also prepares `\\JUMPSTOR01\ISO` with Windows Server 2025 evaluation
   and Ubuntu Server 26.04.1 LTS installation ISOs. New VNets use DC01 for DNS
   from creation, so resolution through DC01
   is unavailable until it is ready. A successful hook does not validate the
@@ -51,7 +51,7 @@ must verify the required functionality in their own environment.
 
 See [architecture](docs/architecture.md), [networking](docs/networking.md),
 [deployment](docs/deployment.md), [instructor guide](docs/demo-guide.md) and
-[known limitations](docs/known-limitations.md). DC01, STORAGE01, ROUTER01 and
+[known limitations](docs/known-limitations.md). DC01, JUMPSTOR01, ROUTER01 and
 each host-local Linux endpoint are independent single points of failure.
 
 ## Team quick start
@@ -107,7 +107,7 @@ intended only for this isolated lab. Use a unique password for each deployment
 and keep SSH reachable only through a private management path.
 
 The default is two `Standard_D8s_v7` Hyper-V hosts with 8 vCPUs and 32 GiB
-each; DC01, STORAGE01 and ROUTER01 default to `Standard_D2s_v7`.
+each; DC01, JUMPSTOR01 and ROUTER01 default to `Standard_D2s_v7`.
 [Dsv7 documentation](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/general-purpose/dsv7-series)
 lists nested virtualization support. Check regional availability, quota,
 capacity and guest memory headroom. Azure controls virtualization exposure;

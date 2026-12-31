@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 $validator = Join-Path $PSScriptRoot 'test-azure.ps1'
 $previousRouteTable = [Environment]::GetEnvironmentVariable('NESTED_HV_TEST_ROUTE_TABLE', 'Process')
 $env:NESTED_HV_TEST_ROUTE_TABLE = '/subscriptions/test/resourceGroups/test-rg/providers/Microsoft.Network/routeTables/attached'
+$global:NestedHvValidatedVms = [System.Collections.Generic.List[string]]::new()
 
 function az {
     $global:LASTEXITCODE = 0
@@ -18,6 +19,7 @@ function az {
         'account show' { @{ id = 'test-subscription' } }
         'vm show' {
             $name = $args[[array]::IndexOf($args, '--name') + 1]
+            $global:NestedHvValidatedVms.Add($name)
             @{
                 storageProfile = @{ imageReference = @{ sku = '2025-datacenter-core-g2' } }
                 securityProfile = @{ securityType = 'Standard' }
@@ -57,6 +59,14 @@ function az {
 
 try {
     & $validator -ResourceGroup 'test-rg' | Out-Null
+    if ('JUMPSTOR01' -notin $global:NestedHvValidatedVms -or 'STORAGE01' -in $global:NestedHvValidatedVms) {
+        throw 'Azure validation did not check the new storage VM name.'
+    }
+    $global:NestedHvValidatedVms.Clear()
+    & $validator -ResourceGroup 'test-rg' -StorageHost 'STORAGE01' | Out-Null
+    if ('STORAGE01' -notin $global:NestedHvValidatedVms -or 'JUMPSTOR01' -in $global:NestedHvValidatedVms) {
+        throw 'Azure validation did not check the legacy storage VM name.'
+    }
     $env:NESTED_HV_TEST_ROUTE_TABLE = '/subscriptions/test/resourceGroups/test-rg/providers/Microsoft.Network/routeTables/other'
     $rejected = $false
     try {
@@ -69,5 +79,6 @@ try {
     Write-Output 'Azure route-table association checks passed.'
 } finally {
     Remove-Item Function:\az
+    Remove-Variable -Name NestedHvValidatedVms -Scope Global
     [Environment]::SetEnvironmentVariable('NESTED_HV_TEST_ROUTE_TABLE', $previousRouteTable, 'Process')
 }
