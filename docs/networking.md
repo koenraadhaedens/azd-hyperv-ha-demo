@@ -36,11 +36,14 @@ Gateway is included; provide a policy-approved outbound path when required.
 See the [deployment guide](deployment.md) for opt-in requirements and
 conflict checks. Overlay automation has not been validated end to end.
 
-The optional proof uses no-login cloud-init seeds to avoid embedding a shared
-administrator password. No-login does not remove existing accounts or
-authorized keys in the image. Use a trusted, generalized image and a suitable
-recovery method. If creating other seeds with a password, protect them: guest
-root and host administrators can access the password hash.
+New optional proof guests and endpoints use the local account `adminuser` and
+the password supplied during `azd up` for console login. SSH password login is
+not enabled by the seed. Existing proof VMs retain their existing seeds and
+credentials; rerunning the setup does not add or update their accounts.
+Use a trusted, generalized image: cloud-init does not remove existing accounts
+or authorized keys. The seed contains a password hash that guest root and
+host administrators can access. Reusing the lab administrator password in
+these guests increases risk; use this setup only in an isolated lab.
 
 To check two existing proof guests without adopting, replacing or changing
 them, specify their exact Hyper-V VM names:

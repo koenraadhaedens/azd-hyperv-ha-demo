@@ -142,8 +142,12 @@ The automation currently supports only the documented default topology and
 UDP 4789/VNI 100. It checks the workload UDR, router IP forwarding and the
 two host NSG peer rules before changing guest networking. The NSG check is
 configuration validation, not a substitute for testing effective packet
-filtering. It uses no-login NoCloud seeds; this does not remove existing
-accounts or keys from the supplied image. The generalized Gen2 image must
+filtering. For new proof VMs, NoCloud seeds configure the local `adminuser`
+account with the password supplied during `azd up`, for console login; they
+do not enable SSH password login or remove existing accounts or keys from the
+supplied image. Existing proof VMs keep their current seeds and credentials.
+The seeds contain password hashes readable by guest root and host administrators.
+The generalized Gen2 image must
 already contain cloud-init, systemd, Python 3, iproute2, iptables, curl and
 ping, and support Hyper-V Secure Boot. The hosts must be able to reach the
 image URL; no implicit subnet outbound access or NAT Gateway is enabled.
@@ -156,7 +160,7 @@ python -m pip install -r .\scripts\networking\requirements.txt
 
 To use a different image, obtain its SHA-512 digest from a trusted source,
 such as the publisher's checksum list. Check that the chosen image meets the
-requirements above; automated no-login startup has not been validated end to end.
+requirements above; automated startup has not been validated end to end.
 
 For a custom image or non-interactive opt-in, set a non-secret HTTPS image URL
 and, after reviewing the wildcard mapping:
@@ -177,7 +181,9 @@ VNet DNS and NSGs. A successful overlay proof reports guest-to-gateway and
 cross-host ping and TCP, but does **not** prove independently initiated Azure
 workload traffic or migration. The cluster stages remain manual.
 
-Successful proof VMs and verified images can be reused. On interrupted
+Successful proof VMs and verified images can be reused. Existing proof VMs
+are not reconfigured when the password changes, and VMs created with the
+previous no-login seed remain without a newly configured account. On interrupted
 creation, conflicting VM settings, files or image records cause a stop for
 inspection rather than an automatic overwrite or deletion. The host folders
 are restricted to SYSTEM and administrators; do not treat these proof VMs as
@@ -279,12 +285,12 @@ Confirm the Server Core SKU with the command in the README. These commands do
 not guarantee capacity. Verify your own subscription. Parameterize secrets securely;
 avoid putting passwords in shell history or committing `.azure`.
 The prompted `adminPassword`, or the optional `ADMIN_PASSWORD` azd environment
-setting, supplies the shared password for the Windows VMs and the router's
-username/password SSH; no SSH public key is provisioned. An explicitly set
+setting, supplies the shared password for the Windows VMs, the router's username/password SSH, and console
+login on newly created proof VMs; no SSH public key is provisioned. An explicitly set
 `ADMIN_PASSWORD` is stored in plaintext in the local azd environment file.
 Password authentication and credential reuse increase risk; use a unique lab
-password and a private management path. Existing Linux endpoint and demo
-guest images have separate credentials and are not changed by these settings.
+password and a private management path. Existing Linux proof VMs and separately
+prepared demo guest images retain their own credentials.
 
 ## Cost and lifecycle
 

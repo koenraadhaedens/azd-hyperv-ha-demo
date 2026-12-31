@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)] [ValidatePattern('^[0-9A-Fa-f]{12}$')] [string] $PrimaryMac,
     [ValidatePattern('^([0-9A-Fa-f]{12})?$')] [string] $OverlayMac = '',
     [Parameter(Mandatory)] [string] $SeedCompressed,
+    [ValidateSet('true', 'false')] [string] $PreserveExistingSeed = 'false',
     [ValidateRange(512, 4096)] [int] $MemoryMiB = 1024
 )
 
@@ -63,7 +64,8 @@ $folder = Join-Path $root $Name
 $vhd = Join-Path $folder 'guest.vhdx'
 $seedPath = Join-Path $folder 'seed.iso'
 $pipePath = "\\.\pipe\NestedHv-$Name"
-$notes = "NestedHvProof-v1|$Role|$PrimaryMac|$OverlayMac|$MemoryMiB|$seedHash"
+$notesPrefix = "NestedHvProof-v1|$Role|$PrimaryMac|$OverlayMac|$MemoryMiB|"
+$notes = "$notesPrefix$seedHash"
 $vm = Get-VM -Name $Name -ErrorAction SilentlyContinue
 if ($vm) {
     $folderItem = Get-Item -LiteralPath $folder -Force -ErrorAction Stop
@@ -77,11 +79,14 @@ if ($vm) {
         }).Count) {
         throw 'Proof VM directory is not protected; inspect its ownership and ACL before resuming.'
     }
-    if ($vm.Notes -cne $notes -or $vm.Generation -ne 2 -or
+    $recordedHash = if ($vm.Notes -cmatch ('^' + [regex]::Escape($notesPrefix) + '([0-9A-F]{64})$')) {
+        $Matches[1]
+    } else { '' }
+    if (-not $recordedHash -or ($PreserveExistingSeed -ne 'true' -and $recordedHash -cne $seedHash) -or $vm.Generation -ne 2 -or
         $vm.MemoryStartup -ne ($MemoryMiB * 1MB) -or
         -not (Test-Path -LiteralPath $vhd -PathType Leaf) -or
         -not (Test-Path -LiteralPath $seedPath -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $seedPath -Algorithm SHA256).Hash -ne $seedHash) {
+        (Get-FileHash -LiteralPath $seedPath -Algorithm SHA256).Hash -cne $recordedHash) {
         throw 'Existing VM or seed does not match the requested proof VM; inspect it before resuming.'
     }
     $drives = @(Get-VMHardDiskDrive -VMName $Name)
@@ -100,6 +105,9 @@ if ($vm) {
         throw 'Existing proof VM devices do not match; inspect them before resuming.'
     }
     if ($vm.State -notin @('Running', 'Off')) { throw 'Existing proof VM is not running or off; inspect it before resuming.' }
+    if ($PreserveExistingSeed -eq 'true') {
+        Write-Output "NESTED_HV_PROOF_SEED_PRESERVED=$Name"
+    }
     if ($vm.State -eq 'Off') {
         if (-not $PSCmdlet.ShouldProcess($Name, 'Start matching proof VM')) { return }
         Start-VM -Name $Name | Out-Null

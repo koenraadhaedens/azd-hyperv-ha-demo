@@ -10,6 +10,7 @@ import types
 import unittest
 
 import pycdlib
+from passlib.hash import sha512_crypt
 
 path = pathlib.Path(__file__).resolve().parents[1] / "networking" / "create-seed.py"
 spec = importlib.util.spec_from_file_location("nestedhv_seed", path)
@@ -56,7 +57,7 @@ class SeedTests(unittest.TestCase):
         self.assertIn("systemctl is-active --quiet nestedhv-vxlan.service", status)
         self.assertIn("ensure-endpoint.sh underlay0", status)
         self.assertIn("NESTEDHV-VXLAN-READY", status)
-        self.assertEqual(config["users"][0]["passwd"], FAKE_HASH)
+        self.assertEqual(config["users"][0]["hashed_passwd"], FAKE_HASH)
 
     def test_guest_seed_uses_overlay_and_connectivity_probe(self):
         args = self.endpoint()
@@ -109,6 +110,30 @@ class SeedTests(unittest.TestCase):
         config = json.loads(content["user-data"].removeprefix("#cloud-config\n"))
         self.assertEqual(config["users"], [])
         self.assertFalse(config["ssh_pwauth"])
+
+    def test_password_stdin_creates_console_account_for_both_roles(self):
+        password = 'Example "password" \u00e9\nsecond line'
+        for role, extra in (
+            ("guest", ["--ip", "172.20.10.11", "--gateway", "172.20.10.1", "--peer", "172.20.10.12"]),
+            ("endpoint", ["--overlay-mac", "00:15:5d:01:01:02",
+                          "--ip", "192.168.241.2", "--gateway", "192.168.241.1",
+                          "--peer", "10.10.0.12", "--peer", "10.10.1.20"]),
+        ):
+            with self.subTest(role=role):
+                result = subprocess.run(
+                    [sys.executable, str(path), role, "--hostname", "test-01",
+                     "--mac", "00:15:5d:01:01:01", "--username", "adminuser",
+                     "--password-stdin", "--console-only", *extra],
+                    input=json.dumps(password), text=True, capture_output=True, check=True, timeout=30,
+                )
+                content = files(result.stdout)
+                config = json.loads(content["user-data"].removeprefix("#cloud-config\n"))
+                self.assertEqual(config["users"][0]["name"], "adminuser")
+                self.assertTrue(sha512_crypt.verify(password, config["users"][0]["hashed_passwd"]))
+                self.assertFalse(config["users"][0]["lock_passwd"])
+                self.assertFalse(config["ssh_pwauth"])
+                self.assertTrue(config["disable_root"])
+                self.assertNotIn(password, content["user-data"])
 
 
 if __name__ == "__main__":

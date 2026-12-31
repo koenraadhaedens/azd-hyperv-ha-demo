@@ -71,9 +71,28 @@ function Invoke-WebRequest {
             $role = @($request.properties.parameters | Where-Object name -eq 'Role')[0].value
             $kind = "vm-$role"; $marker = 'NESTED_HV_PROOF_VM_STARTED'
             if (@($request.properties.protectedParameters | Where-Object name -eq 'SeedCompressed').Count -ne 1 -or
-                @($request.properties.parameters | Where-Object name -eq 'SeedCompressed').Count) {
+                @($request.properties.parameters | Where-Object name -eq 'SeedCompressed').Count -or
+                @($request.properties.parameters | Where-Object { $_.name -eq 'PreserveExistingSeed' -and $_.value -eq 'true' }).Count -ne 1 -or
+                $source.Contains('fake-shared-password') -or
+                ($request.properties.parameters | ConvertTo-Json -Compress).Contains('fake-shared-password')) {
                 throw 'NoCloud seed was not protected.'
             }
+            $encodedSeed = @($request.properties.protectedParameters | Where-Object name -eq 'SeedCompressed')[0].value
+            $verifySeed = @'
+import base64, gzip, io, json, sys, pycdlib
+from passlib.hash import sha512_crypt
+image = pycdlib.PyCdlib()
+image.open_fp(io.BytesIO(gzip.decompress(base64.b64decode(sys.stdin.read()))))
+data = io.BytesIO()
+image.get_file_from_iso_fp(data, joliet_path="/user-data")
+image.close()
+config = json.loads(data.getvalue().decode().removeprefix("#cloud-config\n"))
+assert config["users"][0]["name"] == "adminuser"
+assert sha512_crypt.verify("fake-shared-password-\u00e9", config["users"][0]["hashed_passwd"])
+assert not config["ssh_pwauth"]
+'@
+            $encodedSeed | python -c $verifySeed
+            if ($LASTEXITCODE -ne 0) { throw 'Protected seed does not contain the expected guest login.' }
         }
         elseif ($source -match 'NESTED_HV_PROOF_CHECK_PASSED') {
             $role = @($request.properties.parameters | Where-Object name -eq 'Role')[0].value
@@ -109,7 +128,8 @@ function Expect-Failure {
 try {
     $arguments = @{
         SubscriptionId = 'test-subscription'; ResourceGroup = 'rg-test'; Location = 'eastus2'
-        ImageUri = 'https://example.test/image.tar.xz'; ImageSha512 = ('a' * 128); AllowWildcardExternal = $true
+        ImageUri = 'https://example.test/image.tar.xz'; ImageSha512 = ('a' * 128)
+        AdminPassword = ('fake-shared-password-' + [char]0x00e9); AllowWildcardExternal = $true
     }
     $output = @(& $orchestrator @arguments)
     if ($output[-1] -cne 'NESTED_HV_OVERLAY_PROOF_PASSED') { throw 'Overlay orchestration did not complete.' }

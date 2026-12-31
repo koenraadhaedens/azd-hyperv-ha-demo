@@ -1,1 +1,2 @@
 pycdlib==1.23.0
+passlib==1.7.4

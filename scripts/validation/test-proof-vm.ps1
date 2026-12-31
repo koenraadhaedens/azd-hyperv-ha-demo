@@ -81,6 +81,28 @@ try {
     if ($result -cne 'NESTED_HV_PROOF_VM_STARTED' -or $global:ProofVmTest.starts -ne 1) {
         throw 'Matching running proof VM was not safely reused.'
     }
+    $iso[100] = 1
+    $stream = [IO.MemoryStream]::new()
+    $gzip = [IO.Compression.GzipStream]::new($stream, [IO.Compression.CompressionMode]::Compress, $true)
+    $gzip.Write($iso, 0, $iso.Length)
+    $gzip.Dispose()
+    $replacementSeed = [Convert]::ToBase64String($stream.ToArray())
+    $stream.Dispose()
+    $arguments.SeedCompressed = $replacementSeed
+    Expect-Failure { & $script @arguments } 'Different seed without preservation'
+    $arguments.PreserveExistingSeed = 'true'
+    $result = @(& $script @arguments)
+    if ('NESTED_HV_PROOF_SEED_PRESERVED=proof-01' -cnotin $result -or
+        'NESTED_HV_PROOF_VM_STARTED' -cnotin $result -or $global:ProofVmTest.starts -ne 1) {
+        throw 'Existing proof VM seed was not preserved.'
+    }
+    $seedPath = Join-Path (Join-Path $work 'proof-01') 'seed.iso'
+    $savedSeed = [IO.File]::ReadAllBytes($seedPath)
+    [IO.File]::WriteAllBytes($seedPath, $iso)
+    Expect-Failure { & $script @arguments } 'Modified existing seed'
+    [IO.File]::WriteAllBytes($seedPath, $savedSeed)
+    $arguments.Remove('PreserveExistingSeed')
+    $arguments.SeedCompressed = $encoded
     $global:ProofVmTest.vm.State = 'Off'
     $result = & $script @arguments
     if ($result -cne 'NESTED_HV_PROOF_VM_STARTED' -or $global:ProofVmTest.starts -ne 2) {

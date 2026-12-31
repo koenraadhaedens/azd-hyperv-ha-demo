@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)] [string] $Location,
     [Parameter(Mandatory)] [uri] $ImageUri,
     [Parameter(Mandatory)] [string] $ImageSha512,
+    [Parameter(Mandatory)] [ValidateNotNullOrEmpty()] [string] $AdminPassword,
     [ValidateSet('raw', 'tar.xz')] [string] $ImageFormat = 'tar.xz',
     [switch] $AllowWildcardExternal
 )
@@ -18,9 +19,9 @@ if ($ImageUri.Scheme -ne 'https' -or $ImageUri.UserInfo -or $ImageUri.Fragment -
     $ImageSha512 -notmatch '^[a-fA-F0-9]{128}$') {
     throw 'Provide an HTTPS Linux image URI and its trusted SHA-512 digest.'
 }
-if (-not (Get-Command python -ErrorAction SilentlyContinue)) { throw 'Python and pycdlib are required to build the NoCloud seeds.' }
-& python -c 'import pycdlib' 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Python cannot import pycdlib; install scripts\networking\requirements.txt.' }
+if (-not (Get-Command python -ErrorAction SilentlyContinue)) { throw 'Python is required to build the NoCloud seeds.' }
+& python -c 'import pycdlib, passlib' 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Python cannot import the seed dependencies; install scripts\networking\requirements.txt.' }
 
 $networking = Join-Path $PSScriptRoot '..\networking'
 $managedCommand = Join-Path $PSScriptRoot 'invoke-managed-command.ps1'
@@ -45,6 +46,9 @@ function Invoke-ProofCommand {
     if ($Marker -cnotin @($result -split '\r?\n')) {
         throw "The overlay step on $VmName did not return its expected success marker."
     }
+    foreach ($line in @($result -split '\r?\n' | Where-Object { $_ -match '^NESTED_HV_PROOF_SEED_PRESERVED=([A-Za-z0-9-]+)$' })) {
+        Write-Warning "$($line.Substring('NESTED_HV_PROOF_SEED_PRESERVED='.Length)) already exists; its seed and guest credentials are unchanged."
+    }
 }
 function Read-LocalScript {
     param([string] $Name)
@@ -56,7 +60,8 @@ function ConvertTo-Base64Text {
 }
 function Get-ProofSeed {
     param([string[]] $Arguments)
-    $seed = & python (Join-Path $networking 'create-seed.py') @Arguments
+    $seed = ConvertTo-Json -InputObject $AdminPassword -Compress -EscapeHandling EscapeNonAscii |
+        & python (Join-Path $networking 'create-seed.py') @Arguments --username adminuser --password-stdin --console-only
     if ($LASTEXITCODE -ne 0 -or @($seed).Count -ne 1 -or [string]::IsNullOrWhiteSpace($seed)) {
         throw 'NoCloud seed generation failed.'
     }
@@ -163,17 +168,17 @@ foreach ($role in @('Endpoint', 'Guest')) {
         $macColon = ($mac -replace '(..)(?!$)', '$1:').ToLowerInvariant()
         if ($role -eq 'Endpoint') {
             $overlayMac = ($hostConfig.OverlayMac -replace '(..)(?!$)', '$1:').ToLowerInvariant()
-            $seed = Get-ProofSeed -Arguments @('endpoint', '--no-login', '--hostname', $name.ToLowerInvariant(),
+            $seed = Get-ProofSeed -Arguments @('endpoint', '--hostname', $name.ToLowerInvariant(),
                 '--mac', $macColon, '--overlay-mac', $overlayMac, '--ip', $hostConfig.EndpointIp,
                 '--gateway', $hostConfig.Gateway, '--peer', $hostConfig.Peer, '--peer', $routerIp)
         } else {
-            $seed = Get-ProofSeed -Arguments @('guest', '--no-login', '--hostname', $name.ToLowerInvariant(),
+            $seed = Get-ProofSeed -Arguments @('guest', '--hostname', $name.ToLowerInvariant(),
                 '--mac', $macColon, '--ip', $hostConfig.GuestIp, '--gateway', '172.20.10.1',
                 '--peer', $hostConfig.GuestPeer)
         }
         $vmParameters = @{
             Role = $role; Name = $name; PreparedLinuxVhdx = $imagePath; RootPath = 'C:\NestedHv\Proof'
-            PrimaryMac = $mac
+            PrimaryMac = $mac; PreserveExistingSeed = 'true'
         }
         if ($role -eq 'Endpoint') { $vmParameters.OverlayMac = $hostConfig.OverlayMac }
         Write-Output "Ensuring $role proof VM on $($hostConfig.Vm)."

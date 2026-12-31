@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a compressed NoCloud seed, optionally using a password hash on stdin."""
+"""Build a compressed NoCloud seed with a password or hash supplied on stdin."""
 
 import argparse
 import base64
@@ -168,13 +168,13 @@ WantedBy=multi-user.target
     config = {
         "hostname": args.hostname,
         "disable_root": True,
-        "ssh_pwauth": not no_login,
+        "ssh_pwauth": not no_login and not getattr(args, "console_only", False),
         "users": [] if no_login else [{
             "name": args.username,
             "groups": ["sudo"],
             "shell": "/bin/bash",
             "lock_passwd": False,
-            "passwd": password_hash,
+            "hashed_passwd": password_hash,
         }],
         "write_files": [{"path": path, "permissions": permissions, "content": content}
                         for path, permissions, content in files],
@@ -205,6 +205,10 @@ def main():
     parser.add_argument("--username")
     parser.add_argument("--no-login", action="store_true",
                         help="Create a proof VM without a cloud-init user or password login.")
+    parser.add_argument("--password-stdin", action="store_true",
+                        help="Read a JSON-encoded password from stdin and hash it.")
+    parser.add_argument("--console-only", action="store_true",
+                        help="Do not enable SSH password authentication.")
     parser.add_argument("--mac", required=True, type=mac)
     parser.add_argument("--overlay-mac", type=mac)
     parser.add_argument("--ip", required=True, type=ipv4)
@@ -215,9 +219,22 @@ def main():
         parser.error("Hostname must be a lowercase DNS label.")
     if not args.no_login and (not args.username or not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", args.username)):
         parser.error("Username must be a valid lowercase Linux account name.")
+    if args.no_login and (args.password_stdin or args.console_only):
+        parser.error("No-login cannot be combined with password options.")
     try:
-        print(make_seed(args, "" if args.no_login else sys.stdin.readline().strip()))
-    except ValueError as exc:
+        if args.no_login:
+            password_hash = ""
+        elif args.password_stdin:
+            from passlib.hash import sha512_crypt
+            password = json.load(sys.stdin)
+            if not isinstance(password, str) or not password or "\0" in password:
+                raise ValueError("Expected a nonempty JSON string password without null characters.")
+            password_hash = sha512_crypt.using(rounds=656000).hash(password)
+            password = None
+        else:
+            password_hash = sys.stdin.readline().strip()
+        print(make_seed(args, password_hash))
+    except (ValueError, json.JSONDecodeError) as exc:
         parser.error(str(exc))
 
 

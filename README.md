@@ -69,6 +69,8 @@ prompted. Both Windows and Linux administrator usernames are `adminuser`.
 Record the password securely. Multiple teams can reuse the IP ranges in separate,
 unpeered VNets. Agree on unique names across the entire subscription: the
 same name refers to the same lab, not a second copy.
+New optional Linux proof VMs also use `adminuser` and this password for console
+login; existing proof VMs retain their original credentials.
 
 In an existing checkout, `azd up` uses its currently selected environment
 instead of prompting for a new one. Use `azd env new hackathon-team2` first

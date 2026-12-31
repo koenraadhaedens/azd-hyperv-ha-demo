@@ -309,9 +309,14 @@ foreach ($vm in @('HV01', 'HV02')) {
     }
 }
 if ($presentImageSettings.Count -eq 2) {
-    & (Join-Path $PSScriptRoot 'configure-overlay.ps1') `
-        -SubscriptionId $subscription -ResourceGroup $resourceGroup -Location $location `
-        -ImageUri $overlayImageUri -ImageSha512 $overlayImageSha512 `
-        -ImageFormat $overlayImageFormat -AllowWildcardExternal
+    $overlayPassword = Get-AzdParameter -Name 'ADMIN_PASSWORD' -ParameterName 'adminPassword'
+    try {
+        & (Join-Path $PSScriptRoot 'configure-overlay.ps1') `
+            -SubscriptionId $subscription -ResourceGroup $resourceGroup -Location $location `
+            -ImageUri $overlayImageUri -ImageSha512 $overlayImageSha512 `
+            -ImageFormat $overlayImageFormat -AdminPassword $overlayPassword -AllowWildcardExternal
+    } finally {
+        $overlayPassword = $null
+    }
 }
 Write-Output 'Domain, Hyper-V and iSCSI setup completed. Failover Clustering, shared-LUN initialization and cluster creation remain manual exercises.'

@@ -44,11 +44,11 @@ if ($Decision -eq 'no') {
     return
 }
 if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-    throw 'Python and pycdlib are required for VXLAN. Install Python and run: python -m pip install -r .\scripts\networking\requirements.txt'
+    throw 'Python and the seed dependencies are required for VXLAN. Install Python and run: python -m pip install -r .\scripts\networking\requirements.txt'
 }
-& python -c 'import pycdlib' 2>&1 | Out-Null
+& python -c 'import pycdlib, passlib' 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
-    throw 'pycdlib is required for VXLAN. Run: python -m pip install -r .\scripts\networking\requirements.txt'
+    throw 'pycdlib and passlib are required for VXLAN. Run: python -m pip install -r .\scripts\networking\requirements.txt'
 }
 $settings = @(
     @('VXLAN_ALLOW_WILDCARD_EXTERNAL', 'true'),
