@@ -54,8 +54,20 @@ if ($group.Count -ne 1 -or $group[0].condition -ne "[equals(parameters('vnetMode
 if (-not $nics[0].properties.enableIPForwarding) {
     throw 'Gateway NIC must enable IP forwarding.'
 }
-if (@($resources | Where-Object type -eq 'Microsoft.Network/publicIPAddresses').Count -ne 0) {
-    throw 'The networking foundation must not create public IP addresses.'
+$natIps = @($resources | Where-Object type -eq 'Microsoft.Network/publicIPAddresses')
+$natGateways = @($resources | Where-Object type -eq 'Microsoft.Network/natGateways')
+$natSubnets = @($vnets[0].properties.subnets | Where-Object { $_.properties.natGateway })
+if ($natIps.Count -ne 1 -or $natIps[0].name -ne 'pip-infrastructure-nat' -or
+    $natIps[0].condition -ne "[equals(parameters('vnetMode'), 'create')]" -or
+    $natIps[0].sku.name -ne 'Standard' -or $natIps[0].properties.publicIPAllocationMethod -ne 'Static' -or
+    $natGateways.Count -ne 1 -or $natGateways[0].name -ne 'nat-infrastructure' -or
+    $natGateways[0].condition -ne "[equals(parameters('vnetMode'), 'create')]" -or
+    $natGateways[0].sku.name -ne 'Standard' -or
+    @($natGateways[0].properties.publicIpAddresses).Count -ne 1 -or
+    $natGateways[0].properties.publicIpAddresses[0].id -ne "[resourceId('Microsoft.Network/publicIPAddresses', 'pip-infrastructure-nat')]" -or
+    $natSubnets.Count -ne 1 -or $natSubnets[0].name -ne 'infrastructure' -or
+    $natSubnets[0].properties.natGateway.id -ne "[resourceId('Microsoft.Network/natGateways', 'nat-infrastructure')]") {
+    throw 'Only the new infrastructure subnet must receive the Standard NAT gateway and public IP.'
 }
 $hosts = @($template.variables.windowsMachines | Where-Object name -in @('HV01', 'HV02'))
 if ($hosts.Count -ne 2 -or @($hosts | Where-Object image -ne '2025-datacenter-core-g2').Count) {

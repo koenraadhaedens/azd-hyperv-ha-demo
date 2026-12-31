@@ -308,6 +308,18 @@ foreach ($vm in @('HV01', 'HV02')) {
         throw "iSCSI initiator setup did not complete on $vm."
     }
 }
+$isoShareScript = Get-Content -LiteralPath (Join-Path $storageScripts 'configure-iso-share.ps1') -Raw
+$isoOutput = Invoke-Guest -VmName 'STORAGE01' -Script $isoShareScript -Parameters @{
+    DomainUsersAccount = "$NetbiosName\Domain Users"
+    HostOneAccount = "$NetbiosName\HV01`$"
+    HostTwoAccount = "$NetbiosName\HV02`$"
+    HostOneIp = $hostOneIp
+    HostTwoIp = $hostTwoIp
+    DcIp = $dcIp
+} -TimeoutSeconds 25200
+if (-not (Test-Marker -Output $isoOutput -Marker 'NESTED_HV_ISO_SHARE_READY')) {
+    throw 'STORAGE01 ISO share and downloads did not complete.'
+}
 if ($presentImageSettings.Count -eq 2) {
     $overlayPassword = Get-AzdParameter -Name 'ADMIN_PASSWORD' -ParameterName 'adminPassword'
     try {

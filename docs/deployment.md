@@ -26,7 +26,8 @@ and reconcile such changes separately.
 hook attempts forest creation, DNS configuration, domain joins for HV01,
 HV02 and STORAGE01, Hyper-V installation on the hosts, and iSCSI setup. It
 prepares STORAGE01's single matching empty data disk, configures the target
-for HV01/HV02, and connects persistent iSCSI sessions from both hosts.
+for HV01/HV02, and connects persistent iSCSI sessions from both hosts. It
+then creates `C:\ISO` and `\\STORAGE01\ISO` and downloads the installer ISOs.
 Failover Clustering feature installation, shared-LUN initialization and
 cluster creation remain exercises.
 An opt-in overlay orchestration is available,
@@ -36,11 +37,13 @@ reservations or cluster work. Validate the entire workflow before an event.
 `azd deploy` does not run `postprovision` and is not a substitute.
 
 The exercise scripts are not a complete automated installation procedure.
-You need guest images and a validated endpoint underlay.
+You need prepared guest disk images and a validated endpoint underlay.
 The scripts do not install WinRM TLS,
-certificates, firewall rules for all OS services, outbound internet or a NAT
-gateway. ROUTER01's NSG allows DNS to DC01 and HTTPS to the Azure Storage
-service tag; package repositories may require additional outbound access.
+certificates or firewall rules for all OS services. New labs have a billable
+NAT Gateway on the infrastructure subnet; existing VNets are preserved and
+must already have suitable outbound connectivity for ISO downloads.
+ROUTER01's NSG allows DNS to DC01 and HTTPS to the Azure Storage service tag;
+package repositories may require additional outbound access.
 Verify guest-agent and extension reachability before relying on automation.
 
 ## Team deployments
@@ -102,6 +105,30 @@ from STORAGE01's private IP to HV01 and HV02. Verify the Windows host firewall,
 account permissions and live connectivity separately. On STORAGE01, run
 `Test-NetConnection HV01 -Port 2179` and repeat for HV02.
 
+## ISO share
+
+The post-provision hook creates `C:\ISO` on STORAGE01 and shares it as
+`\\STORAGE01\ISO`. Domain Users and the HV01/HV02 computer accounts have read
+access; local administrators have full access, and SYSTEM has NTFS full
+access. The share firewall rule permits TCP 445 from DC01 and both Hyper-V
+hosts; Azure NSGs also restrict inbound sources. Other clients need separately
+reviewed network access even if their domain accounts have share permissions.
+
+The hook downloads the English x64
+[Windows Server 2025 evaluation](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2025)
+and [Ubuntu Server 26.04.1 LTS](https://releases.ubuntu.com/26.04/) ISOs,
+approximately 11 GB in total. The Windows evaluation expires after 180 days;
+review its license before use. Ubuntu is checked against Canonical's published
+SHA-256. Microsoft does not publish an official whole-file SHA-256 for the
+pinned evaluation ISO; that download uses Microsoft's HTTPS endpoint and is
+checked for its expected size and ISO signature, not a publisher checksum.
+
+Existing matching files are reused; mismatched files, permissions or shares
+cause an explicit failure instead of being overwritten. Allow sufficient
+free space on STORAGE01's C: drive and time for the downloads. Existing labs
+do not automatically receive the new NAT Gateway; provide and verify an
+approved outbound path before rerunning the post-provision hook.
+
 The default domain is `contoso.local` with NetBIOS name `CONTOSO`. Override
 both `DOMAIN_NAME` and `DOMAIN_NETBIOS` with `azd env set` before provisioning
 if needed. `.local` can conflict with multicast DNS: the hook configures a
@@ -150,7 +177,8 @@ The seeds contain password hashes readable by guest root and host administrators
 The generalized Gen2 image must
 already contain cloud-init, systemd, Python 3, iproute2, iptables, curl and
 ping, and support Hyper-V Secure Boot. The hosts must be able to reach the
-image URL; no implicit subnet outbound access or NAT Gateway is enabled.
+image URL; the new NAT Gateway is attached only to the infrastructure subnet,
+not the Hyper-V hosts' management subnet.
 
 Install the local Python dependency before opting in:
 
@@ -294,8 +322,8 @@ prepared demo guest images retain their own credentials.
 
 ## Cost and lifecycle
 
-Five Azure VMs, managed disks, networking, Basic Bastion, and outbound
-connectivity can incur charges. Use the
+Five Azure VMs, managed disks, networking, Basic Bastion, the infrastructure
+NAT Gateway, its public IP, and outbound data transfer can incur charges. Use the
 [Azure pricing calculator](https://azure.microsoft.com/pricing/calculator/)
 with your region, sizes, OS, disks, running hours and network services. No
 price is assumed. Deallocated VMs stop compute charges, but disks and other

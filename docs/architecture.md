@@ -5,7 +5,8 @@
 Each team receives five Azure VMs in a separate resource group and VNet. The
 post-provision hook configures AD DS, DNS, domain membership and Hyper-V.
 It also configures the STORAGE01 iSCSI target and persistent connections from
-both hosts. Shared-LUN initialization and the failover cluster are exercises.
+both hosts, plus an ISO share with installer downloads. Shared-LUN
+initialization and the failover cluster are exercises.
 Overlay configuration is optional and requires separate setup and verification.
 
 The following diagram shows the intended optional overlay:
@@ -40,6 +41,9 @@ Azure Bastion in `AzureBastionSubnet` (`10.10.3.0/26`), with a Standard static
 public IP for browser-based access. VM NICs have no public IPs. Windows NIC
 NSGs allow Bastion RDP on TCP 3389, and the router NSG allows Bastion SSH on
 TCP 22. Verify access before the event.
+New infrastructure subnets also receive a Standard NAT Gateway and public IP
+for outbound connectivity, including STORAGE01's ISO downloads. The router's
+NSG still restricts its egress. Existing lab VNets are not modified to add NAT.
 
 The router NIC has Azure IP
 forwarding and an NSG restricted to known underlay peers, workload/overlay

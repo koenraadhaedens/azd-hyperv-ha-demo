@@ -22,7 +22,8 @@ must verify the required functionality in their own environment.
   HV02, STORAGE01 and ROUTER01 VMs, a storage data disk, VNet, UDR and NSGs.
   Windows and Linux VMs share one secure administrator password parameter;
   the router uses username/password SSH without provisioning a public key.
-  The VMs have no public IPs; the Basic Bastion template has a public IP.
+  The VMs have no public IPs; Bastion and the infrastructure subnet's NAT
+  Gateway each have a public IP. The NAT Gateway incurs additional charges.
 * The template adds Basic Azure Bastion with a dedicated `10.10.3.0/26`
   subnet. Its subnet is allowed to reach Windows VMs on TCP 3389 and the
   router on TCP 22. Verify browser connectivity before the event.
@@ -36,7 +37,9 @@ must verify the required functionality in their own environment.
   require independent validation. See [networking](docs/networking.md).
 * The post-provision hook attempts to promote DC01 into `contoso.local`,
   configure DNS, join the three Windows members and install Hyper-V on the
-  hosts. New VNets use DC01 for DNS from creation, so resolution through DC01
+  hosts. It also prepares `\\STORAGE01\ISO` with Windows Server 2025 evaluation
+  and Ubuntu Server 26.04.1 LTS installation ISOs. New VNets use DC01 for DNS
+  from creation, so resolution through DC01
   is unavailable until it is ready. A successful hook does not validate the
   optional overlay or cluster.
 * Individual [domain](scripts/domain), [Hyper-V](scripts/hyperv),

@@ -18,6 +18,34 @@ param hostTwoIp string
 param vxlanPort int
 param managementSourcePrefix string
 
+resource natPublicIp 'Microsoft.Network/publicIPAddresses@2024-05-01' = if (vnetMode == 'create') {
+  name: 'pip-infrastructure-nat'
+  location: location
+  tags: tags
+  sku: {
+    name: 'Standard'
+  }
+  properties: {
+    publicIPAllocationMethod: 'Static'
+  }
+}
+
+resource infrastructureNat 'Microsoft.Network/natGateways@2024-05-01' = if (vnetMode == 'create') {
+  name: 'nat-infrastructure'
+  location: location
+  tags: tags
+  sku: {
+    name: 'Standard'
+  }
+  properties: {
+    publicIpAddresses: [
+      {
+        id: natPublicIp.id
+      }
+    ]
+  }
+}
+
 resource routeTable 'Microsoft.Network/routeTables@2024-05-01' = if (vnetMode == 'create') {
   name: 'rt-workloads'
   location: location
@@ -66,6 +94,9 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = if (vnetMode == '
         name: 'infrastructure'
         properties: {
           addressPrefix: infrastructurePrefix
+          natGateway: {
+            id: infrastructureNat.id
+          }
         }
       }
       {

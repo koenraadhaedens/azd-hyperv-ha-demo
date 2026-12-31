@@ -37,6 +37,7 @@ $global:NestedHvDomainTest = @{
     iscsiHosts = [System.Collections.Generic.List[string]]::new()
     iscsiTargetConfigured = $false
     iscsiDiskConfigured = $false
+    isoConfigured = $false
     configMode = $true
     configMissing = $false
     mode = 'create'
@@ -229,6 +230,17 @@ function Invoke-WebRequest {
             }
             $kind = 'iscsi-initiator'
         }
+        elseif ($source -match 'NESTED_HV_ISO_SHARE_READY') {
+            $parameters = @{}
+            foreach ($item in $request.properties.parameters) { $parameters[$item.name] = $item.value }
+            if ($vm -ne 'STORAGE01' -or $parameters.DomainUsersAccount -ne 'CONTOSO\Domain Users' -or
+                $parameters.HostOneAccount -ne 'CONTOSO\HV01$' -or $parameters.HostTwoAccount -ne 'CONTOSO\HV02$' -or
+                $parameters.HostOneIp -ne '10.10.0.11' -or $parameters.HostTwoIp -ne '10.10.0.12' -or
+                $parameters.DcIp -ne '10.10.0.10' -or $request.properties.timeoutInSeconds -ne 25200) {
+                throw 'ISO setup must run on STORAGE01 for the intended domain and lab peers.'
+            }
+            $kind = 'iso-share'
+        }
         elseif ($source -match 'NESTED_HV_MEMBER_DNS_REBOOT') { $kind = 'member-dns' }
         else { throw 'Unexpected guest script.' }
         $global:NestedHvDomainTest.runs[$run] = @{ kind = $kind; vm = $vm }
@@ -312,6 +324,14 @@ function Invoke-WebRequest {
         'iscsi-initiator' {
             $global:NestedHvDomainTest.iscsiHosts.Add($entry.vm)
             'NESTED_HV_ISCSI_INITIATOR_READY'
+        }
+        'iso-share' {
+            if (-not $global:NestedHvDomainTest.iscsiTargetConfigured -or
+                @($global:NestedHvDomainTest.iscsiHosts | Sort-Object -Unique).Count -ne 2) {
+                throw 'ISO setup ran before iSCSI setup completed.'
+            }
+            $global:NestedHvDomainTest.isoConfigured = $true
+            'NESTED_HV_ISO_SHARE_READY'
         }
     }
     $state = if ($failed) { 'Failed' } else { 'Succeeded' }
@@ -416,6 +436,7 @@ try {
         @($global:NestedHvDomainTest.hyperv.Values | Where-Object { -not $_ }).Count -or
         -not $global:NestedHvDomainTest.iscsiDiskConfigured -or
         -not $global:NestedHvDomainTest.iscsiTargetConfigured -or
+        -not $global:NestedHvDomainTest.isoConfigured -or
         ((@($global:NestedHvDomainTest.iscsiHosts | Sort-Object -Unique) -join ',') -ne 'HV01,HV02')) {
         throw 'Preconfigured VNet DNS and complete iSCSI setup did not preserve the expected orchestration.'
     }
